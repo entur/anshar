@@ -6,10 +6,12 @@ import com.hazelcast.core.Hazelcast;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.map.IMap;
 import no.rutebanken.anshar.data.collections.ExtendedHazelcastService;
-import no.rutebanken.anshar.routes.siri.processor.RemoveEmojiPostProcessor;
+import no.rutebanken.anshar.routes.siri.handlers.OutboundIdMappingPolicy;
 import no.rutebanken.anshar.routes.siri.transformer.SiriValueTransformer;
 import no.rutebanken.anshar.routes.siri.transformer.ValueAdapter;
-import no.rutebanken.anshar.routes.siri.handlers.OutboundIdMappingPolicy;
+import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
+import no.rutebanken.anshar.subscription.SiriDataType;
+import no.rutebanken.anshar.subscription.helpers.MappingAdapterPresets;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import uk.org.siri.siri21.DefaultedTextStructure;
@@ -40,6 +42,8 @@ public class NearCacheSharedInstanceTest {
 
     private static final int COUNT = 50;
     private static final String TEXT = "Line\n\tdelayed";
+    // A combined id, as the outbound adapters see them: they rewrite it to the mapped part
+    private static final String PARTICIPANT = OutboundIdAdapter.createCombinedId("TST-original", "TST");
 
     private HazelcastInstance member1;
     private HazelcastInstance member2;
@@ -77,7 +81,7 @@ public class NearCacheSharedInstanceTest {
         number.setValue("TST:SituationNumber:" + i);
         element.setSituationNumber(number);
         RequestorRef participantRef = new RequestorRef();
-        participantRef.setValue("TST");
+        participantRef.setValue(PARTICIPANT);
         element.setParticipantRef(participantRef);
         DefaultedTextStructure summary = new DefaultedTextStructure();
         summary.setValue(TEXT);
@@ -105,15 +109,18 @@ public class NearCacheSharedInstanceTest {
         map2.getAll(keys);
         Map<String, PtSituationElement> firstRead = map2.getAll(keys);
 
-        // A request's outbound transformation, as in SiriLiteRoute (no deep copy)
-        List<ValueAdapter> adapters = List.of(new RemoveEmojiPostProcessor(OutboundIdMappingPolicy.DEFAULT));
+        // A request's outbound transformation, as in SiriLiteRoute: the SX outbound adapters, no deep copy
+        List<ValueAdapter> adapters = new MappingAdapterPresets(null)
+                .getOutboundAdapters(SiriDataType.SITUATION_EXCHANGE, OutboundIdMappingPolicy.DEFAULT);
         SiriValueTransformer.transform(delivery(firstRead.values()), adapters, false, false);
 
-        // The next request must still see the stored text
+        // The next request must still see the stored ParticipantRef and text
         Map<String, PtSituationElement> secondRead = map2.getAll(keys);
         int changed = 0;
         for (PtSituationElement element : secondRead.values()) {
-            if (!TEXT.equals(element.getSummaries().get(0).getValue())) {
+            if (element.getParticipantRef() == null
+                    || !PARTICIPANT.equals(element.getParticipantRef().getValue())
+                    || !TEXT.equals(element.getSummaries().get(0).getValue())) {
                 changed++;
             }
         }
