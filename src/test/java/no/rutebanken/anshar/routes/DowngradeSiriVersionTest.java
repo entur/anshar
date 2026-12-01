@@ -200,7 +200,7 @@ public class DowngradeSiriVersionTest {
     }
 
     /**
-     * The input may be shared (e.g. from the Hazelcast near cache), so downgrading must never alter it
+     * Callers may pass objects they have not copied, so downgrading must never alter its input
      */
     private static uk.org.siri.siri20.Siri downgradeAndAssertInputUnchanged(Siri siri) throws Exception {
         String inputBefore = SiriXml.toXml(siri);
