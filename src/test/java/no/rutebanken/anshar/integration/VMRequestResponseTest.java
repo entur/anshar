@@ -18,6 +18,7 @@ package no.rutebanken.anshar.integration;
 import io.restassured.http.ContentType;
 import no.rutebanken.anshar.data.VehicleActivities;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
+import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
 import no.rutebanken.anshar.subscription.SiriDataType;
 import org.entur.siri21.util.SiriXml;
 import org.junit.jupiter.api.AfterEach;
@@ -28,18 +29,25 @@ import uk.org.siri.siri21.CourseOfJourneyRefStructure;
 import uk.org.siri.siri21.DirectionRefStructure;
 import uk.org.siri.siri21.LineRef;
 import uk.org.siri.siri21.LocationStructure;
+import uk.org.siri.siri21.ServiceDelivery;
 import uk.org.siri.siri21.Siri;
 import uk.org.siri.siri21.VehicleActivityStructure;
+import uk.org.siri.siri21.VehicleMonitoringDeliveryStructure;
 import uk.org.siri.siri21.VehicleRef;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.ZonedDateTime;
 
 import static io.restassured.RestAssured.given;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class VMRequestResponseTest extends BaseHttpTest {
 
@@ -151,6 +159,52 @@ public class VMRequestResponseTest extends BaseHttpTest {
                     .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery")
                         .body("$", not(hasKey("VehicleActivity")))
         ;
+    }
+
+    /**
+     * The local cache hands out the same objects to every request, so building one response must not change them.
+     */
+    @Test
+    public void testLiteVMCacheRequestDoesNotChangeCachedData() throws Exception {
+        repo.clearAll();
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).isEmpty());
+
+        // Combined ids, as the outbound adapters rewrite them
+        VehicleActivityStructure activity = createVehicleActivityStructure(ZonedDateTime.now(), vehicleReference,
+                OutboundIdAdapter.createCombinedId("original", dataSource));
+        activity.getMonitoredVehicleJourney().getLineRef().setValue(OutboundIdAdapter.createCombinedId("original-line", "TEST:Line:1"));
+        repo.add(dataSource, activity);
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).size() == 1);
+        VehicleActivityStructure cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
+        String before = toXml(cached);
+        assertTrue(before.contains("original-line$TEST:Line:1"), "Cached data should have combined ids: " + before);
+
+        for (int i = 0; i < 2; i++) {
+            given()
+                    .when()
+                        .get("anshar/rest/vm-cache")
+                    .then()
+                        .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney")
+                        .body("LineRef", equalTo("TEST:Line:1"))
+                        .body("DataSource", equalTo(dataSource))
+            ;
+        }
+
+        // Same object, not replaced by an update in the meantime
+        assertSame(cached, repo.getAllCachedUpdates(null, null, null).iterator().next());
+        assertEquals(before, toXml(cached), "The request changed the cached vehicle");
+    }
+
+    private static String toXml(VehicleActivityStructure activity) throws Exception {
+        VehicleMonitoringDeliveryStructure delivery = new VehicleMonitoringDeliveryStructure();
+        delivery.getVehicleActivities().add(activity);
+        ServiceDelivery serviceDelivery = new ServiceDelivery();
+        serviceDelivery.getVehicleMonitoringDeliveries().add(delivery);
+        Siri siri = new Siri();
+        siri.setServiceDelivery(serviceDelivery);
+        return SiriXml.toXml(siri);
     }
 
     private VehicleActivityStructure createVehicleActivityStructure(ZonedDateTime recordedAtTime, String vehicleReference, String dataSource) {
