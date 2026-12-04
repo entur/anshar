@@ -18,27 +18,40 @@ package no.rutebanken.anshar.integration;
 import io.restassured.http.ContentType;
 import no.rutebanken.anshar.data.EstimatedTimetables;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
+import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
 import no.rutebanken.anshar.subscription.SiriDataType;
 import org.entur.siri21.util.SiriXml;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import uk.org.siri.siri21.EstimatedCall;
+import uk.org.siri.siri21.EstimatedTimetableDeliveryStructure;
 import uk.org.siri.siri21.EstimatedVehicleJourney;
+import uk.org.siri.siri21.EstimatedVersionFrameStructure;
 import uk.org.siri.siri21.FramedVehicleJourneyRefStructure;
 import uk.org.siri.siri21.LineRef;
+import uk.org.siri.siri21.ServiceDelivery;
 import uk.org.siri.siri21.Siri;
 import uk.org.siri.siri21.StopPointRefStructure;
+import uk.org.siri.siri21.VehicleOccupancyStructure;
 import uk.org.siri.siri21.VehicleRef;
 
 import java.math.BigInteger;
+import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ETRequestResponseTest extends BaseHttpTest {
 
@@ -145,6 +158,62 @@ public class ETRequestResponseTest extends BaseHttpTest {
                 .rootPath("Siri.ServiceDelivery.EstimatedTimetableDelivery.EstimatedJourneyVersionFrame")
                         .body("$", not(hasKey("EstimatedVehicleJourney")))
         ;
+    }
+
+    /**
+     * The local cache hands out the same objects to every request, so building one response must not change them.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"anshar/rest/et", "anshar/rest/et-monitored-cache"})
+    public void testLiteETRequestDoesNotChangeCachedData(String path) throws Exception {
+        repo.clearAll();
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).isEmpty());
+
+        // Combined ids and detailed passenger counts, as the outbound adapters rewrite or remove both
+        EstimatedVehicleJourney journey = createEstimatedVehicleJourney("1234", 0, callCount, ZonedDateTime.now().plusMinutes(30), Boolean.TRUE);
+        journey.setDataSource(OutboundIdAdapter.createCombinedId("original", dataSource));
+        journey.getLineRef().setValue(OutboundIdAdapter.createCombinedId("original-line", lineRef));
+        for (EstimatedCall call : journey.getEstimatedCalls().getEstimatedCalls()) {
+            call.getStopPointRef().setValue(OutboundIdAdapter.createCombinedId("original-stop", call.getStopPointRef().getValue()));
+            call.getExpectedDepartureOccupancies().add(new VehicleOccupancyStructure());
+        }
+        repo.add(dataSource, journey);
+
+        // The cache is updated asynchronously - wait for this journey, not the one added before the test
+        String combinedLineRef = journey.getLineRef().getValue();
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
+                .map(cachedJourney -> cachedJourney.getLineRef().getValue()).toList().equals(List.of(combinedLineRef)));
+        EstimatedVehicleJourney cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
+        String before = toXml(cached);
+        assertTrue(before.contains("original-line$" + lineRef), "Cached data should have combined ids: " + before);
+
+        for (int i = 0; i < 2; i++) {
+            given()
+                    .when()
+                        .get(path)
+                    .then()
+                        .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.EstimatedTimetableDelivery.EstimatedJourneyVersionFrame.EstimatedVehicleJourney")
+                        .body("LineRef", equalTo(lineRef))
+                        .body("DataSource", equalTo(dataSource))
+            ;
+        }
+
+        // Same object, not replaced by an update in the meantime
+        assertSame(cached, repo.getAllCachedUpdates(null, null, null).iterator().next());
+        assertEquals(before, toXml(cached), "The request changed the cached journey");
+    }
+
+    private static String toXml(EstimatedVehicleJourney journey) throws Exception {
+        EstimatedVersionFrameStructure frame = new EstimatedVersionFrameStructure();
+        frame.getEstimatedVehicleJourneies().add(journey);
+        EstimatedTimetableDeliveryStructure delivery = new EstimatedTimetableDeliveryStructure();
+        delivery.getEstimatedJourneyVersionFrames().add(frame);
+        ServiceDelivery serviceDelivery = new ServiceDelivery();
+        serviceDelivery.getEstimatedTimetableDeliveries().add(delivery);
+        Siri siri = new Siri();
+        siri.setServiceDelivery(serviceDelivery);
+        return SiriXml.toXml(siri);
     }
 
     private EstimatedVehicleJourney createEstimatedVehicleJourney(String vehicleRefValue, int startOrder, int callCount, ZonedDateTime time, Boolean isComplete) {

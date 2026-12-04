@@ -18,6 +18,7 @@ package no.rutebanken.anshar.integration;
 import io.restassured.http.ContentType;
 import no.rutebanken.anshar.data.Situations;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
+import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
 import no.rutebanken.anshar.subscription.SiriDataType;
 import org.entur.siri21.util.SiriXml;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,13 +26,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import uk.org.siri.siri21.HalfOpenTimestampOutputRangeStructure;
 import uk.org.siri.siri21.PtSituationElement;
+import uk.org.siri.siri21.ServiceDelivery;
 import uk.org.siri.siri21.Siri;
+import uk.org.siri.siri21.SituationExchangeDeliveryStructure;
 import uk.org.siri.siri21.SituationNumber;
 
+import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 import static io.restassured.RestAssured.given;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SXRequestResponseTest extends BaseHttpTest {
 
@@ -81,6 +90,54 @@ public class SXRequestResponseTest extends BaseHttpTest {
                     .body("SituationNumber", equalTo(situationNumber))
                     .body("ParticipantRef", equalTo(participantRef))
         ;
+    }
+
+    /**
+     * The local cache hands out the same objects to every request, so building one response must not change them.
+     */
+    @Test
+    public void testLiteSXCacheRequestDoesNotChangeCachedData() throws Exception {
+        repo.clearAll();
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).isEmpty());
+
+        // Combined id, as the outbound adapters rewrite it
+        String combinedRef = OutboundIdAdapter.createCombinedId("original", participantRef);
+        repo.add(dataSource, createPtSituationElement(combinedRef, situationNumber, ZonedDateTime.now().minusHours(1), ZonedDateTime.now().plusHours(1)));
+
+        // The cache is updated asynchronously - wait for this situation, not the one added before the test
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
+                .map(situation -> situation.getParticipantRef().getValue()).toList().equals(List.of(combinedRef)));
+        PtSituationElement cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
+        String before = toXml(cached);
+        assertTrue(before.contains(combinedRef), "Cached data should have a combined id: " + before);
+
+        for (int i = 0; i < 2; i++) {
+            given()
+                    .when()
+                        .get("anshar/rest/sx-cache")
+                    .then()
+                        .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.SituationExchangeDelivery.Situations.PtSituationElement")
+                        .body("SituationNumber", equalTo(situationNumber))
+                        .body("ParticipantRef", equalTo(participantRef))
+            ;
+        }
+
+        // Same object, not replaced by an update in the meantime
+        assertSame(cached, repo.getAllCachedUpdates(null, null, null).iterator().next());
+        assertEquals(before, toXml(cached), "The request changed the cached situation");
+    }
+
+    private static String toXml(PtSituationElement element) throws Exception {
+        SituationExchangeDeliveryStructure.Situations situations = new SituationExchangeDeliveryStructure.Situations();
+        situations.getPtSituationElements().add(element);
+        SituationExchangeDeliveryStructure delivery = new SituationExchangeDeliveryStructure();
+        delivery.setSituations(situations);
+        ServiceDelivery serviceDelivery = new ServiceDelivery();
+        serviceDelivery.getSituationExchangeDeliveries().add(delivery);
+        Siri siri = new Siri();
+        siri.setServiceDelivery(serviceDelivery);
+        return SiriXml.toXml(siri);
     }
 
     private PtSituationElement createPtSituationElement(String participantRef, String situationNumber, ZonedDateTime startTime, ZonedDateTime endTime) {
