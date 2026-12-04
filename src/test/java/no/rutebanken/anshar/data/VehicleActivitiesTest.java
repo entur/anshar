@@ -38,6 +38,7 @@ import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -364,7 +365,7 @@ public class VehicleActivitiesTest extends SpringBootBaseTest {
         }
 
         assertEquals(0, missingValidity.get(10, TimeUnit.SECONDS), "Reads of the cached vehicle without ValidUntilTime");
-        assertSame(cached, vehicleActivities.cache.values().iterator().next());
+        assertSame(cached, getCached(element.getMonitoredVehicleJourney().getVehicleRef().getValue()));
     }
 
     @Test
@@ -389,11 +390,14 @@ public class VehicleActivitiesTest extends SpringBootBaseTest {
     private VehicleActivityStructure addAndGetCached(VehicleActivityStructure element) {
         vehicleActivities.add("test", element);
         String vehicleReference = element.getMonitoredVehicleJourney().getVehicleRef().getValue();
-        // The cache is updated asynchronously
-        await().atMost(Duration.ofSeconds(10)).until(() -> vehicleActivities.cache.values().stream()
-                .map(activity -> activity.getMonitoredVehicleJourney().getVehicleRef().getValue())
-                .toList().equals(List.of(vehicleReference)));
-        return vehicleActivities.cache.values().iterator().next();
+        // The cache is updated asynchronously, and may also receive late updates from other tests
+        return await().atMost(Duration.ofSeconds(10)).until(() -> getCached(vehicleReference), Objects::nonNull);
+    }
+
+    private VehicleActivityStructure getCached(String vehicleReference) {
+        return vehicleActivities.cache.values().stream()
+                .filter(activity -> vehicleReference.equals(activity.getMonitoredVehicleJourney().getVehicleRef().getValue()))
+                .findFirst().orElse(null);
     }
 
     private VehicleActivityStructure createVehicleActivityStructure(ZonedDateTime recordedAtTime, String vehicleReference) {
