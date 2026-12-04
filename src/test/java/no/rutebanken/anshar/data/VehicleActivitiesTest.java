@@ -34,16 +34,25 @@ import uk.org.siri.siri21.VehicleRef;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class VehicleActivitiesTest extends SpringBootBaseTest {
@@ -323,6 +332,72 @@ public class VehicleActivitiesTest extends SpringBootBaseTest {
         //Verify that all elements still exist
         assertEquals(previousSize+4, vehicleActivities.getAll().size());
         assertEquals(previousSize+4, vehicleActivities.getAllCachedUpdates(null,null, null).size());
+    }
+
+    /**
+     * The cached object is also read by requests, so comparing it with incoming data must not change it, even briefly.
+     */
+    @Test
+    public void testIncomingDataDoesNotChangeCachedVehicle() throws Exception {
+        VehicleActivityStructure element = createVehicleActivityStructure(ZonedDateTime.now(), UUID.randomUUID().toString());
+        VehicleActivityStructure cached = addAndGetCached(element);
+
+        AtomicBoolean done = new AtomicBoolean();
+        CountDownLatch reading = new CountDownLatch(1);
+        CompletableFuture<Integer> missingValidity = CompletableFuture.supplyAsync(() -> {
+            int missing = 0;
+            while (!done.get()) {
+                if (cached.getValidUntilTime() == null) {
+                    missing++;
+                }
+                reading.countDown();
+            }
+            return missing;
+        });
+
+        try {
+            assertTrue(reading.await(10, TimeUnit.SECONDS), "Reader did not start");
+            for (int i = 0; i < 500; i++) {
+                vehicleActivities.addAll("test", List.of(element));
+            }
+        } finally {
+            done.set(true);
+        }
+
+        assertEquals(0, missingValidity.get(10, TimeUnit.SECONDS), "Reads of the cached vehicle without ValidUntilTime");
+        assertSame(cached, getCached(element.getMonitoredVehicleJourney().getVehicleRef().getValue()));
+    }
+
+    @Test
+    public void testChecksumIgnoresValidityOnly() {
+        String vehicleReference = UUID.randomUUID().toString();
+        ZonedDateTime recordedAt = ZonedDateTime.now();
+        String checksum = VehicleActivities.calculateChecksum(createVehicleActivityStructure(recordedAt, vehicleReference));
+        assertNotNull(checksum);
+
+        VehicleActivityStructure extended = createVehicleActivityStructure(recordedAt, vehicleReference);
+        extended.setValidUntilTime(recordedAt.plusMinutes(20));
+        assertEquals(checksum, VehicleActivities.calculateChecksum(extended));
+
+        VehicleActivityStructure moved = createVehicleActivityStructure(recordedAt, vehicleReference);
+        moved.getMonitoredVehicleJourney().getVehicleLocation().setLatitude(BigDecimal.valueOf(10.64));
+        assertNotEquals(checksum, VehicleActivities.calculateChecksum(moved));
+
+        // Declared in a superclass of VehicleActivityStructure
+        assertNotEquals(checksum, VehicleActivities.calculateChecksum(createVehicleActivityStructure(recordedAt.plusSeconds(1), vehicleReference)));
+    }
+
+    private VehicleActivityStructure addAndGetCached(VehicleActivityStructure element) {
+        vehicleActivities.add("test", element);
+        String vehicleReference = element.getMonitoredVehicleJourney().getVehicleRef().getValue();
+        // The cache is updated asynchronously, and may also receive late updates from other tests
+        return await().atMost(Duration.ofSeconds(10)).until(() -> getCached(vehicleReference), Objects::nonNull);
+    }
+
+    private VehicleActivityStructure getCached(String vehicleReference) {
+        return vehicleActivities.cache.values().stream()
+                .filter(activity -> vehicleReference.equals(activity.getMonitoredVehicleJourney().getVehicleRef().getValue()))
+                .findFirst().orElse(null);
     }
 
     private VehicleActivityStructure createVehicleActivityStructure(ZonedDateTime recordedAtTime, String vehicleReference) {
