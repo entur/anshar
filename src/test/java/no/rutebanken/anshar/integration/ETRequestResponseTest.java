@@ -41,6 +41,7 @@ import uk.org.siri.siri21.VehicleRef;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
@@ -178,7 +179,10 @@ public class ETRequestResponseTest extends BaseHttpTest {
         }
         repo.add(dataSource, journey);
 
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).size() == 1);
+        // The cache is updated asynchronously - wait for this journey, not the one added before the test
+        String combinedLineRef = journey.getLineRef().getValue();
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
+                .map(cachedJourney -> cachedJourney.getLineRef().getValue()).toList().equals(List.of(combinedLineRef)));
         EstimatedVehicleJourney cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
         String before = toXml(cached);
         assertTrue(before.contains("original-line$" + lineRef), "Cached data should have combined ids: " + before);

@@ -38,6 +38,7 @@ import uk.org.siri.siri21.VehicleRef;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
@@ -175,7 +176,10 @@ public class VMRequestResponseTest extends BaseHttpTest {
         activity.getMonitoredVehicleJourney().getLineRef().setValue(OutboundIdAdapter.createCombinedId("original-line", "TEST:Line:1"));
         repo.add(dataSource, activity);
 
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).size() == 1);
+        // The cache is updated asynchronously - wait for this vehicle, not the one added before the test
+        String combinedLineRef = activity.getMonitoredVehicleJourney().getLineRef().getValue();
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
+                .map(vehicle -> vehicle.getMonitoredVehicleJourney().getLineRef().getValue()).toList().equals(List.of(combinedLineRef)));
         VehicleActivityStructure cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
         String before = toXml(cached);
         assertTrue(before.contains("original-line$TEST:Line:1"), "Cached data should have combined ids: " + before);

@@ -33,6 +33,7 @@ import uk.org.siri.siri21.SituationNumber;
 
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static org.awaitility.Awaitility.await;
@@ -103,7 +104,9 @@ public class SXRequestResponseTest extends BaseHttpTest {
         String combinedRef = OutboundIdAdapter.createCombinedId("original", participantRef);
         repo.add(dataSource, createPtSituationElement(combinedRef, situationNumber, ZonedDateTime.now().minusHours(1), ZonedDateTime.now().plusHours(1)));
 
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).size() == 1);
+        // The cache is updated asynchronously - wait for this situation, not the one added before the test
+        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
+                .map(situation -> situation.getParticipantRef().getValue()).toList().equals(List.of(combinedRef)));
         PtSituationElement cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
         String before = toXml(cached);
         assertTrue(before.contains(combinedRef), "Cached data should have a combined id: " + before);
