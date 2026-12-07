@@ -29,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ReflectionUtils;
 import uk.org.siri.siri21.AbstractItemStructure;
 import uk.org.siri.siri21.CoordinatesStructure;
 import uk.org.siri.siri21.LocationStructure;
@@ -482,22 +483,23 @@ public class VehicleActivities extends SiriRepository<VehicleActivityStructure> 
         return currentChecksum == null || !currentChecksum.equals(existingChecksum);
     }
 
-    private static String calculateChecksum(VehicleActivityStructure vehicleActivityStructure) {
-        String existingChecksum = null;
-        if (vehicleActivityStructure != null) {
-            ZonedDateTime validUntilTime = vehicleActivityStructure.getValidUntilTime();
-            try {
-                // Calculate checksum without "ValidUntilTime" - thus ignoring "fake" updates where only validity is updated
-                vehicleActivityStructure.setValidUntilTime(null);
-                existingChecksum = getChecksum(vehicleActivityStructure);
-            } catch (Exception e) {
-                //Ignore - data will be updated
-            } finally {
-                //Set original ValidUntilTime back
-                vehicleActivityStructure.setValidUntilTime(validUntilTime);
-            }
+    /**
+     * Calculates checksum without "ValidUntilTime" - thus ignoring "fake" updates where only validity is updated.
+     * The provided object may be in use by other threads, and is not changed.
+     */
+    static String calculateChecksum(VehicleActivityStructure vehicleActivityStructure) {
+        if (vehicleActivityStructure == null) {
+            return null;
         }
-        return existingChecksum;
+        try {
+            VehicleActivityStructure withoutValidity = new VehicleActivityStructure();
+            ReflectionUtils.shallowCopyFieldState(vehicleActivityStructure, withoutValidity);
+            withoutValidity.setValidUntilTime(null);
+            return getChecksum(withoutValidity);
+        } catch (Exception e) {
+            //Ignore - data will be updated
+            return null;
+        }
     }
 
     public VehicleActivityStructure add(String datasetId, VehicleActivityStructure activity) {
