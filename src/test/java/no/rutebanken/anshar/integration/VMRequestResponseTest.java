@@ -38,7 +38,7 @@ import uk.org.siri.siri21.VehicleRef;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZonedDateTime;
-import java.util.List;
+import java.util.Objects;
 
 import static io.restassured.RestAssured.given;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
@@ -56,6 +56,7 @@ public class VMRequestResponseTest extends BaseHttpTest {
     private VehicleActivities repo;
 
     private final String vehicleReference = "12345";
+    private final String cachedVehicleReference = "cached-12345";
 
     @BeforeEach
     public void addData() {
@@ -168,19 +169,16 @@ public class VMRequestResponseTest extends BaseHttpTest {
     @Test
     public void testLiteVMCacheRequestDoesNotChangeCachedData() throws Exception {
         repo.clearAll();
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).isEmpty());
 
-        // Combined ids, as the outbound adapters rewrite them
-        VehicleActivityStructure activity = createVehicleActivityStructure(ZonedDateTime.now(), vehicleReference,
+        // Combined ids, as the outbound adapters rewrite them. Its own vehicle, so it is not mixed up with the one
+        // added before the test.
+        VehicleActivityStructure activity = createVehicleActivityStructure(ZonedDateTime.now(), cachedVehicleReference,
                 OutboundIdAdapter.createCombinedId("original", dataSource));
         activity.getMonitoredVehicleJourney().getLineRef().setValue(OutboundIdAdapter.createCombinedId("original-line", "TEST:Line:1"));
         repo.add(dataSource, activity);
 
-        // The cache is updated asynchronously - wait for this vehicle, not the one added before the test
-        String combinedLineRef = activity.getMonitoredVehicleJourney().getLineRef().getValue();
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
-                .map(vehicle -> vehicle.getMonitoredVehicleJourney().getLineRef().getValue()).toList().equals(List.of(combinedLineRef)));
-        VehicleActivityStructure cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
+        // The cache is updated asynchronously, and may still get the vehicle added before the test
+        VehicleActivityStructure cached = await().atMost(Duration.ofSeconds(10)).until(this::getCachedVehicle, Objects::nonNull);
         String before = toXml(cached);
         assertTrue(before.contains("original-line$TEST:Line:1"), "Cached data should have combined ids: " + before);
 
@@ -190,15 +188,23 @@ public class VMRequestResponseTest extends BaseHttpTest {
                         .get("anshar/rest/vm-cache")
                     .then()
                         .statusCode(200)
-                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney")
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney" +
+                            ".find { it.VehicleRef == '" + cachedVehicleReference + "' }")
                         .body("LineRef", equalTo("TEST:Line:1"))
                         .body("DataSource", equalTo(dataSource))
             ;
         }
 
         // Same object, not replaced by an update in the meantime
-        assertSame(cached, repo.getAllCachedUpdates(null, null, null).iterator().next());
+        assertSame(cached, getCachedVehicle());
         assertEquals(before, toXml(cached), "The request changed the cached vehicle");
+    }
+
+    private VehicleActivityStructure getCachedVehicle() {
+        return repo.getAllCachedUpdates(null, null, null).stream()
+                .filter(vehicle -> cachedVehicleReference.equals(vehicle.getMonitoredVehicleJourney().getVehicleRef().getValue()))
+                .findFirst()
+                .orElse(null);
     }
 
     private static String toXml(VehicleActivityStructure activity) throws Exception {
