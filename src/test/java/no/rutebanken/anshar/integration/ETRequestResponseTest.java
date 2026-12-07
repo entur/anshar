@@ -57,7 +57,7 @@ public class ETRequestResponseTest extends BaseHttpTest {
 
     private static final String lineRef = "TEST:Line:1";
     private static final String datedVehicleRef = "TEST:ServiceJourney:1";
-    private static final String cachedDatedVehicleRef = "TEST:ServiceJourney:cached";
+    private static final String CACHED_DATED_VEHICLE_REF = "TEST:ServiceJourney:cached";
     private static final int callCount = 5;
 
     @Autowired
@@ -172,7 +172,7 @@ public class ETRequestResponseTest extends BaseHttpTest {
         // Combined ids and detailed passenger counts, as the outbound adapters rewrite or remove both.
         // Its own journey ref, so it is not stored under the key of the journey added before the test.
         EstimatedVehicleJourney journey = createEstimatedVehicleJourney("1234", 0, callCount, ZonedDateTime.now().plusMinutes(30), Boolean.TRUE);
-        journey.getFramedVehicleJourneyRef().setDatedVehicleJourneyRef(cachedDatedVehicleRef);
+        journey.getFramedVehicleJourneyRef().setDatedVehicleJourneyRef(CACHED_DATED_VEHICLE_REF);
         journey.setDataSource(OutboundIdAdapter.createCombinedId("original", dataSource));
         journey.getLineRef().setValue(OutboundIdAdapter.createCombinedId("original-line", lineRef));
         for (EstimatedCall call : journey.getEstimatedCalls().getEstimatedCalls()) {
@@ -193,7 +193,7 @@ public class ETRequestResponseTest extends BaseHttpTest {
                     .then()
                         .statusCode(200)
                     .rootPath("Siri.ServiceDelivery.EstimatedTimetableDelivery.EstimatedJourneyVersionFrame.EstimatedVehicleJourney" +
-                            ".find { it.FramedVehicleJourneyRef.DatedVehicleJourneyRef == '" + cachedDatedVehicleRef + "' }")
+                            ".find { it.FramedVehicleJourneyRef.DatedVehicleJourneyRef == '" + CACHED_DATED_VEHICLE_REF + "' }")
                         .body("LineRef", equalTo(lineRef))
                         .body("DataSource", equalTo(dataSource))
             ;
@@ -206,7 +206,7 @@ public class ETRequestResponseTest extends BaseHttpTest {
 
     private EstimatedVehicleJourney getCachedJourney() {
         return repo.getAllCachedUpdates(null, null, null).stream()
-                .filter(cachedJourney -> cachedDatedVehicleRef.equals(cachedJourney.getFramedVehicleJourneyRef().getDatedVehicleJourneyRef()))
+                .filter(cachedJourney -> CACHED_DATED_VEHICLE_REF.equals(cachedJourney.getFramedVehicleJourneyRef().getDatedVehicleJourneyRef()))
                 .findFirst()
                 .orElse(null);
     }
