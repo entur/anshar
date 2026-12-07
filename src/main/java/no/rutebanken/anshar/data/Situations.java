@@ -264,6 +264,7 @@ public class Situations extends SiriRepository<PtSituationElement> {
     public Collection<PtSituationElement> addAll(String datasetId, List<PtSituationElement> sxList) {
         Map<SiriObjectStorageKey, PtSituationElement> changes = new HashMap<>();
         Map<SiriObjectStorageKey, String> checksumTmp = new HashMap<>();
+        Set<SiriObjectStorageKey> withoutChecksum = new HashSet<>();
 
         AtomicInteger alreadyExpiredCounter = new AtomicInteger(0);
         AtomicInteger invalidStructureCounter = new AtomicInteger(0);
@@ -297,8 +298,8 @@ public class Situations extends SiriRepository<PtSituationElement> {
             boolean updated;
             boolean olderVersion = false;
             if (existingChecksum != null && situationElements.containsKey(key)) { // Checksum not compared if actual situation does not exist
-                //Exists - compare values
-                updated =  !(currentChecksum.equals(existingChecksum));
+                //Exists - compare values. A checksum that could not be calculated counts as an update.
+                updated = currentChecksum == null || !currentChecksum.equals(existingChecksum);
 
                 if (updated) { // Ignore if data is unchanged
                     // Compare "Version" - if it exists
@@ -340,7 +341,11 @@ public class Situations extends SiriRepository<PtSituationElement> {
                 timingTracer.mark("getExpiration");
                 if (expiration > 0) { //expiration <= 0 => already expired
                     changes.put(key, situation);
-                    checksumTmp.put(key, currentChecksum);
+                    if (currentChecksum != null) {
+                        checksumTmp.put(key, currentChecksum);
+                    } else {
+                        withoutChecksum.add(key);
+                    }
                     keptCounter.incrementAndGet();
                 } else {
                     alreadyExpiredCounter.incrementAndGet();
@@ -368,6 +373,13 @@ public class Situations extends SiriRepository<PtSituationElement> {
             logger.info("Updated {} (of {}) :: Already expired: {}, Unchanged: {}, Older version: {}, Draft: {}, Duplicates: {}, Invalid structure: {}",
                     changes.size(), sxList.size(), alreadyExpiredCounter.get(), notUpdatedCounter.get(), outdatedCounter.get(),
                     draftCounter.get(), keptCounter.get() - changes.size(), invalidStructureCounter.get());
+        }
+
+        // Without a checksum for the stored situation, an old checksum, or one from another copy in this delivery,
+        // would hide the next update that matches it
+        for (SiriObjectStorageKey key : withoutChecksum) {
+            checksumTmp.remove(key);
+            checksumCache.delete(key);
         }
 
         checksumCache.setAll(checksumTmp);

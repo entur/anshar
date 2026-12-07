@@ -15,11 +15,13 @@
 
 package no.rutebanken.anshar.data;
 
+import com.hazelcast.map.IMap;
 import no.rutebanken.anshar.integration.SpringBootBaseTest;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import uk.org.siri.siri21.HalfOpenTimestampOutputRangeStructure;
 import uk.org.siri.siri21.PtSituationElement;
 import uk.org.siri.siri21.SituationNumber;
@@ -28,10 +30,12 @@ import uk.org.siri.siri21.WorkflowStatusEnumeration;
 
 import java.math.BigInteger;
 import java.time.ZonedDateTime;
+import java.util.List;
 
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SituationsTest extends SpringBootBaseTest {
@@ -41,6 +45,10 @@ public class SituationsTest extends SpringBootBaseTest {
 
     @Autowired
     private SiriObjectFactory siriObjectFactory;
+
+    @Autowired
+    @Qualifier("getSxChecksumMap")
+    private IMap<SiriObjectStorageKey, String> checksumCache;
 
     @BeforeEach
     public void init() {
@@ -110,6 +118,34 @@ public class SituationsTest extends SpringBootBaseTest {
 
         assertTrue(situations.getAll("test2").size() == previousSize+1);
         assertTrue(situations.getAll("test").size() == expectedSize-1);
+    }
+
+    @Test
+    public void testUpdateIsStoredWhenChecksumFails() {
+        situations.add("test", createPtSituationElement("ruter", "checksum-fails", ZonedDateTime.now().minusDays(1), ZonedDateTime.now().plusHours(1)));
+        assertEquals(1, checksumCache.size());
+
+        PtSituationElement updated = createPtSituationElement("ruter", "checksum-fails", ZonedDateTime.now().minusDays(1), ZonedDateTime.now().plusHours(1));
+        updated.setExtensions(ChecksumTestHelper.extensionsWithoutChecksum());
+        situations.add("test", updated);
+
+        assertEquals(1, situations.getAll().size());
+        assertNotNull(situations.getAll().iterator().next().getExtensions(), "The update should be stored");
+        // An old checksum would hide the next update that matches the old content
+        assertTrue(checksumCache.isEmpty(), "The previous checksum should be removed");
+    }
+
+    @Test
+    public void testNoChecksumIsKeptWhenOneCopyInTheDeliveryFails() {
+        PtSituationElement withChecksum = createPtSituationElement("ruter", "checksum-fails", ZonedDateTime.now().minusDays(1), ZonedDateTime.now().plusHours(1));
+        PtSituationElement withoutChecksum = createPtSituationElement("ruter", "checksum-fails", ZonedDateTime.now().minusDays(1), ZonedDateTime.now().plusHours(1));
+        withoutChecksum.setExtensions(ChecksumTestHelper.extensionsWithoutChecksum());
+
+        situations.addAll("test", List.of(withChecksum, withoutChecksum));
+
+        assertEquals(1, situations.getAll().size());
+        // The stored copy may be the one without a checksum, so a checksum from the other copy would be wrong
+        assertTrue(checksumCache.isEmpty(), "No checksum should be kept for the key");
     }
 
 

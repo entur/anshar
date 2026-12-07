@@ -465,6 +465,36 @@ public class EstimatedTimetablesTest extends SpringBootBaseTest {
     }
 
     @Test
+    public void testUpdateIsStoredWhenChecksumFails() {
+        ZonedDateTime departure = ZonedDateTime.now().plusHours(1);
+        estimatedTimetables.add("test", createEstimatedVehicleJourney("checksum-fails", "4321", 0, 30, departure, true));
+        assertEquals(1, checksumCache.size());
+
+        EstimatedVehicleJourney updated = createEstimatedVehicleJourney("checksum-fails", "4321", 0, 30, departure, true);
+        updated.setExtensions(ChecksumTestHelper.extensionsWithoutChecksum());
+        estimatedTimetables.add("test", updated);
+
+        assertEquals(1, timetableDeliveries.size());
+        assertNotNull(timetableDeliveries.values().iterator().next().getExtensions(), "The update should be stored");
+        // An old checksum would hide the next update that matches the old content
+        assertTrue(checksumCache.isEmpty(), "The previous checksum should be removed");
+    }
+
+    @Test
+    public void testNoChecksumIsKeptWhenOneCopyInTheDeliveryFails() {
+        ZonedDateTime departure = ZonedDateTime.now().plusHours(1);
+        EstimatedVehicleJourney withChecksum = createEstimatedVehicleJourney("checksum-fails", "4321", 0, 30, departure, true);
+        EstimatedVehicleJourney withoutChecksum = createEstimatedVehicleJourney("checksum-fails", "4321", 0, 30, departure, true);
+        withoutChecksum.setExtensions(ChecksumTestHelper.extensionsWithoutChecksum());
+
+        estimatedTimetables.addAll("test", List.of(withChecksum, withoutChecksum));
+
+        assertEquals(1, timetableDeliveries.size());
+        // Either copy may be the one stored, so a checksum from the copy that has one could be wrong
+        assertTrue(checksumCache.isEmpty(), "No checksum should be kept for the key");
+    }
+
+    @Test
     public void testUpdatedJourneyWrongOrder() {
         int previousSize = estimatedTimetables.getAll().size();
 

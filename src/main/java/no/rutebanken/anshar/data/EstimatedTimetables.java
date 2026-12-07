@@ -628,6 +628,7 @@ public class EstimatedTimetables extends SiriRepository<EstimatedVehicleJourney>
         Map<SiriObjectStorageKey, String> checksumCacheTmp = new ConcurrentHashMap<>();
         Map<SiriObjectStorageKey, ZonedDateTime> idStartTimeMapTmp = new ConcurrentHashMap<>();
         Map<SiriObjectStorageKey, Long> expirationMap = new ConcurrentHashMap<>();
+        Set<SiriObjectStorageKey> withoutChecksum = ConcurrentHashMap.newKeySet();
 
         AtomicInteger outdatedCounter = new AtomicInteger(0);
         AtomicInteger olderCounter = new AtomicInteger(0);
@@ -669,8 +670,8 @@ public class EstimatedTimetables extends SiriRepository<EstimatedVehicleJourney>
             boolean updated;
 //            if (existingChecksum != null && timetableDeliveries.containsKey(key)) {
             if (existingChecksum != null) {
-                //Exists - compare values
-                updated = !(currentChecksum.equals(existingChecksum));
+                //Exists - compare values. A checksum that could not be calculated counts as an update.
+                updated = currentChecksum == null || !currentChecksum.equals(existingChecksum);
                 if (updated && et.isMonitored() == null) {
                     et.setMonitored(true);
                 }
@@ -754,7 +755,11 @@ public class EstimatedTimetables extends SiriRepository<EstimatedVehicleJourney>
                     changes.put(key, et);
                     timingTracer.mark("changes.put");
 
-                    checksumCacheTmp.put(key, currentChecksum);
+                    if (currentChecksum != null) {
+                        checksumCacheTmp.put(key, currentChecksum);
+                    } else {
+                        withoutChecksum.add(key);
+                    }
                     timingTracer.mark("checksumCache.put");
 
                     idStartTimeMapTmp.put(key, getFirstAimedTime(et));
@@ -798,6 +803,13 @@ public class EstimatedTimetables extends SiriRepository<EstimatedVehicleJourney>
         metrics.markDataDropped(SiriDataType.ESTIMATED_TIMETABLE, datasetId, "expired", outdatedCounter.get());
         metrics.markDataDropped(SiriDataType.ESTIMATED_TIMETABLE, datasetId, "duplicate", duplicates);
         TimingTracer timingTracer = new TimingTracer("all-et [" + changes.size() + " changes]");
+
+        // Without a checksum for the stored journey, an old checksum, or one from another copy in this delivery,
+        // would hide the next update that matches it
+        for (SiriObjectStorageKey key : withoutChecksum) {
+            checksumCacheTmp.remove(key);
+            checksumCache.delete(key);
+        }
 
         // Entries are removed by the cleanup job when the object expires from the main map
         checksumCache.setAll(checksumCacheTmp);
