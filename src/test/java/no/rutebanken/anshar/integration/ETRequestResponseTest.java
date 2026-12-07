@@ -41,7 +41,7 @@ import uk.org.siri.siri21.VehicleRef;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.time.ZonedDateTime;
-import java.util.List;
+import java.util.Objects;
 
 import static io.restassured.RestAssured.given;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
@@ -57,6 +57,7 @@ public class ETRequestResponseTest extends BaseHttpTest {
 
     private static final String lineRef = "TEST:Line:1";
     private static final String datedVehicleRef = "TEST:ServiceJourney:1";
+    private static final String CACHED_DATED_VEHICLE_REF = "TEST:ServiceJourney:cached";
     private static final int callCount = 5;
 
     @Autowired
@@ -167,10 +168,11 @@ public class ETRequestResponseTest extends BaseHttpTest {
     @ValueSource(strings = {"anshar/rest/et", "anshar/rest/et-monitored-cache"})
     public void testLiteETRequestDoesNotChangeCachedData(String path) throws Exception {
         repo.clearAll();
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).isEmpty());
 
-        // Combined ids and detailed passenger counts, as the outbound adapters rewrite or remove both
+        // Combined ids and detailed passenger counts, as the outbound adapters rewrite or remove both.
+        // Its own journey ref, so it is not stored under the key of the journey added before the test.
         EstimatedVehicleJourney journey = createEstimatedVehicleJourney("1234", 0, callCount, ZonedDateTime.now().plusMinutes(30), Boolean.TRUE);
+        journey.getFramedVehicleJourneyRef().setDatedVehicleJourneyRef(CACHED_DATED_VEHICLE_REF);
         journey.setDataSource(OutboundIdAdapter.createCombinedId("original", dataSource));
         journey.getLineRef().setValue(OutboundIdAdapter.createCombinedId("original-line", lineRef));
         for (EstimatedCall call : journey.getEstimatedCalls().getEstimatedCalls()) {
@@ -179,11 +181,8 @@ public class ETRequestResponseTest extends BaseHttpTest {
         }
         repo.add(dataSource, journey);
 
-        // The cache is updated asynchronously - wait for this journey, not the one added before the test
-        String combinedLineRef = journey.getLineRef().getValue();
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
-                .map(cachedJourney -> cachedJourney.getLineRef().getValue()).toList().equals(List.of(combinedLineRef)));
-        EstimatedVehicleJourney cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
+        // The cache is updated asynchronously, and may still get the journey added before the test
+        EstimatedVehicleJourney cached = await().atMost(Duration.ofSeconds(10)).until(this::getCachedJourney, Objects::nonNull);
         String before = toXml(cached);
         assertTrue(before.contains("original-line$" + lineRef), "Cached data should have combined ids: " + before);
 
@@ -193,15 +192,23 @@ public class ETRequestResponseTest extends BaseHttpTest {
                         .get(path)
                     .then()
                         .statusCode(200)
-                    .rootPath("Siri.ServiceDelivery.EstimatedTimetableDelivery.EstimatedJourneyVersionFrame.EstimatedVehicleJourney")
+                    .rootPath("Siri.ServiceDelivery.EstimatedTimetableDelivery.EstimatedJourneyVersionFrame.EstimatedVehicleJourney" +
+                            ".find { it.FramedVehicleJourneyRef.DatedVehicleJourneyRef == '" + CACHED_DATED_VEHICLE_REF + "' }")
                         .body("LineRef", equalTo(lineRef))
                         .body("DataSource", equalTo(dataSource))
             ;
         }
 
         // Same object, not replaced by an update in the meantime
-        assertSame(cached, repo.getAllCachedUpdates(null, null, null).iterator().next());
+        assertSame(cached, getCachedJourney());
         assertEquals(before, toXml(cached), "The request changed the cached journey");
+    }
+
+    private EstimatedVehicleJourney getCachedJourney() {
+        return repo.getAllCachedUpdates(null, null, null).stream()
+                .filter(cachedJourney -> CACHED_DATED_VEHICLE_REF.equals(cachedJourney.getFramedVehicleJourneyRef().getDatedVehicleJourneyRef()))
+                .findFirst()
+                .orElse(null);
     }
 
     private static String toXml(EstimatedVehicleJourney journey) throws Exception {

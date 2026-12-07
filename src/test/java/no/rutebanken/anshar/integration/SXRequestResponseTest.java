@@ -33,7 +33,7 @@ import uk.org.siri.siri21.SituationNumber;
 
 import java.time.Duration;
 import java.time.ZonedDateTime;
-import java.util.List;
+import java.util.Objects;
 
 import static io.restassured.RestAssured.given;
 import static org.awaitility.Awaitility.await;
@@ -50,6 +50,7 @@ public class SXRequestResponseTest extends BaseHttpTest {
 
     private final String participantRef = "SX";
     private final String situationNumber = "TTT:SituationNumber:1234";
+    private final String cachedSituationNumber = "TTT:SituationNumber:cached";
 
     @BeforeEach
     public void addData() {
@@ -98,16 +99,14 @@ public class SXRequestResponseTest extends BaseHttpTest {
     @Test
     public void testLiteSXCacheRequestDoesNotChangeCachedData() throws Exception {
         repo.clearAll();
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).isEmpty());
 
-        // Combined id, as the outbound adapters rewrite it
+        // Combined id, as the outbound adapters rewrite it. Its own number, so it is not mixed up with the situation
+        // added before the test.
         String combinedRef = OutboundIdAdapter.createCombinedId("original", participantRef);
-        repo.add(dataSource, createPtSituationElement(combinedRef, situationNumber, ZonedDateTime.now().minusHours(1), ZonedDateTime.now().plusHours(1)));
+        repo.add(dataSource, createPtSituationElement(combinedRef, cachedSituationNumber, ZonedDateTime.now().minusHours(1), ZonedDateTime.now().plusHours(1)));
 
-        // The cache is updated asynchronously - wait for this situation, not the one added before the test
-        await().atMost(Duration.ofSeconds(10)).until(() -> repo.getAllCachedUpdates(null, null, null).stream()
-                .map(situation -> situation.getParticipantRef().getValue()).toList().equals(List.of(combinedRef)));
-        PtSituationElement cached = repo.getAllCachedUpdates(null, null, null).iterator().next();
+        // The cache is updated asynchronously, and may still get the situation added before the test
+        PtSituationElement cached = await().atMost(Duration.ofSeconds(10)).until(this::getCachedSituation, Objects::nonNull);
         String before = toXml(cached);
         assertTrue(before.contains(combinedRef), "Cached data should have a combined id: " + before);
 
@@ -117,15 +116,22 @@ public class SXRequestResponseTest extends BaseHttpTest {
                         .get("anshar/rest/sx-cache")
                     .then()
                         .statusCode(200)
-                    .rootPath("Siri.ServiceDelivery.SituationExchangeDelivery.Situations.PtSituationElement")
-                        .body("SituationNumber", equalTo(situationNumber))
+                    .rootPath("Siri.ServiceDelivery.SituationExchangeDelivery.Situations.PtSituationElement" +
+                            ".find { it.SituationNumber == '" + cachedSituationNumber + "' }")
                         .body("ParticipantRef", equalTo(participantRef))
             ;
         }
 
         // Same object, not replaced by an update in the meantime
-        assertSame(cached, repo.getAllCachedUpdates(null, null, null).iterator().next());
+        assertSame(cached, getCachedSituation());
         assertEquals(before, toXml(cached), "The request changed the cached situation");
+    }
+
+    private PtSituationElement getCachedSituation() {
+        return repo.getAllCachedUpdates(null, null, null).stream()
+                .filter(situation -> cachedSituationNumber.equals(situation.getSituationNumber().getValue()))
+                .findFirst()
+                .orElse(null);
     }
 
     private static String toXml(PtSituationElement element) throws Exception {
