@@ -16,6 +16,7 @@
 package no.rutebanken.anshar.integration;
 
 import io.restassured.http.ContentType;
+import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.data.VehicleActivities;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
 import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
@@ -38,6 +39,8 @@ import uk.org.siri.siri21.VehicleRef;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import static io.restassured.RestAssured.given;
@@ -55,8 +58,14 @@ public class VMRequestResponseTest extends BaseHttpTest {
     @Autowired
     private VehicleActivities repo;
 
+    @Autowired
+    private AnsharConfiguration configuration;
+
     private final String vehicleReference = "12345";
     private final String cachedVehicleReference = "cached-12345";
+
+    private static final String VEHICLE_REF_PATH = "Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity" +
+            ".MonitoredVehicleJourney.find { it.VehicleRef == '12345' }.VehicleRef";
 
     @BeforeEach
     public void addData() {
@@ -64,11 +73,13 @@ public class VMRequestResponseTest extends BaseHttpTest {
         repo.clearAll();
         repo.add(dataSource, createVehicleActivityStructure(ZonedDateTime.now(), vehicleReference, dataSource));
         sleep(250);
+        // /rest/vm is served from the local cache, which is updated asynchronously
+        awaitCachedVehicle(vehicleReference);
     }
 
     @AfterEach
     public void cleanup() {
-        repo.clearAllByDatasetId(dataSource);
+        repo.clearAll();
         // allow cache to be synced
         sleep(250);
     }
@@ -163,6 +174,170 @@ public class VMRequestResponseTest extends BaseHttpTest {
         ;
     }
 
+    @Test
+    public void testLiteVMRequestAppliesDefaultMaxSize() throws Exception {
+        final String limitedDataset = "LIMITED";
+        final int defaultMaxSize = configuration.getDefaultMaxSize();
+        List<VehicleActivityStructure> vehicles = new ArrayList<>();
+        for (int i = 0; i <= defaultMaxSize; i++) {
+            vehicles.add(createVehicleActivityStructure(ZonedDateTime.now(), "limited-" + i, limitedDataset));
+        }
+        repo.addAll(limitedDataset, vehicles);
+        await().atMost(Duration.ofSeconds(20))
+                .until(() -> repo.getAllCachedUpdates(null, limitedDataset, null).size() == vehicles.size());
+
+        // Without datasetId the default limit applies. The response is large enough to be flushed while it is
+        // written, so this also checks that the content type is sent before the body.
+        given()
+                .when()
+                    .get("anshar/rest/vm")
+                .then()
+                    .statusCode(200)
+                    .contentType(ContentType.XML)
+                    .body("Siri.ServiceDelivery.MoreData", equalTo("true"))
+                    .body("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.size()", equalTo(defaultMaxSize))
+        ;
+
+        // With datasetId everything in the dataset is returned
+        given()
+                .when()
+                    .get("anshar/rest/vm?datasetId=" + limitedDataset)
+                .then()
+                    .statusCode(200)
+                    .contentType(ContentType.XML)
+                    .body("Siri.ServiceDelivery.MoreData", equalTo("false"))
+                    .body("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.size()", equalTo(vehicles.size()))
+        ;
+
+        // Same for JSON
+        given()
+                .when()
+                    .header("Accept", "application/json")
+                    .get("anshar/rest/vm")
+                .then()
+                    .statusCode(200)
+                    .contentType(ContentType.JSON)
+        ;
+    }
+
+    @Test
+    public void testLiteVMRequestExcludesDatasetsBeforeMaxSize() throws Exception {
+        final String otherDataset = "OTHER";
+        final String otherVehicleReference = "other-12345";
+        repo.add(otherDataset, createVehicleActivityStructure(ZonedDateTime.now(), otherVehicleReference, otherDataset));
+        awaitCachedVehicle(otherVehicleReference);
+
+        // The excluded dataset must not use up the only place in the response
+        for (int i = 0; i < 3; i++) {
+            given()
+                    .when()
+                        .get("anshar/rest/vm?maxSize=1&excludedDatasetIds=" + dataSource)
+                    .then()
+                        .statusCode(200)
+                        .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney")
+                            .body("VehicleRef", equalTo(otherVehicleReference))
+            ;
+        }
+    }
+
+    @Test
+    public void testLiteVMRequestWithOriginalId() throws Exception {
+        VehicleActivityStructure activity = createVehicleActivityStructure(ZonedDateTime.now(), cachedVehicleReference, dataSource);
+        activity.getMonitoredVehicleJourney().getLineRef().setValue(OutboundIdAdapter.createCombinedId("original-line", "TEST:Line:1"));
+        repo.add(dataSource, activity);
+        awaitCachedVehicle(cachedVehicleReference);
+
+        given()
+                .when()
+                    .get("anshar/rest/vm?useOriginalId=true")
+                .then()
+                    .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney" +
+                            ".find { it.VehicleRef == '" + cachedVehicleReference + "' }")
+                        .body("LineRef", equalTo("original-line"))
+        ;
+
+        given()
+                .when()
+                    .get("anshar/rest/vm")
+                .then()
+                    .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney" +
+                            ".find { it.VehicleRef == '" + cachedVehicleReference + "' }")
+                        .body("LineRef", equalTo("TEST:Line:1"))
+        ;
+    }
+
+    @Test
+    public void testLiteVMRequestWithRequestorIdReturnsOnlyChanges() throws Exception {
+        final String requestorId = "vm-requestor-" + System.currentTimeMillis();
+
+        // First request returns the current data
+        given()
+                .when()
+                    .get("anshar/rest/vm?requestorId=" + requestorId)
+                .then()
+                    .statusCode(200)
+                    .body("Siri.ServiceDelivery.RequestMessageRef", equalTo(requestorId))
+                    .body(VEHICLE_REF_PATH, equalTo(vehicleReference))
+        ;
+
+        // Nothing has changed since
+        given()
+                .when()
+                    .get("anshar/rest/vm?requestorId=" + requestorId)
+                .then()
+                    .statusCode(200)
+                    .body("Siri.ServiceDelivery.RequestMessageRef", equalTo(requestorId))
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery")
+                        .body("$", not(hasKey("VehicleActivity")))
+        ;
+
+        // An update is returned by the next request
+        repo.add(dataSource, createVehicleActivityStructure(ZonedDateTime.now().plusSeconds(10), vehicleReference, dataSource));
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+            given()
+                    .when()
+                        .get("anshar/rest/vm?requestorId=" + requestorId)
+                    .then()
+                        .statusCode(200)
+                        .body(VEHICLE_REF_PATH, equalTo(vehicleReference))
+        );
+    }
+
+    @Test
+    public void testLiteVMRequestIgnoresInvalidMaxSize() throws Exception {
+        given()
+                .when()
+                    .get("anshar/rest/vm?maxSize=abc")
+                .then()
+                    .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney")
+                        .body("VehicleRef", equalTo(vehicleReference))
+        ;
+    }
+
+    @Test
+    public void testLiteVMRequestWithLineRef() throws Exception {
+        given()
+                .when()
+                    .get("anshar/rest/vm?lineRef=TEST:Line:1&maxSize=0")
+                .then()
+                    .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney")
+                        .body("VehicleRef", equalTo(vehicleReference))
+        ;
+
+        given()
+                .when()
+                    .get("anshar/rest/vm?lineRef=TEST:Line:2")
+                .then()
+                    .statusCode(200)
+                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery")
+                        .body("$", not(hasKey("VehicleActivity")))
+        ;
+    }
+
     /**
      * The local cache hands out the same objects to every request, so building one response must not change them.
      */
@@ -201,10 +376,18 @@ public class VMRequestResponseTest extends BaseHttpTest {
     }
 
     private VehicleActivityStructure getCachedVehicle() {
+        return getCachedVehicle(cachedVehicleReference);
+    }
+
+    private VehicleActivityStructure getCachedVehicle(String vehicleRef) {
         return repo.getAllCachedUpdates(null, null, null).stream()
-                .filter(vehicle -> cachedVehicleReference.equals(vehicle.getMonitoredVehicleJourney().getVehicleRef().getValue()))
+                .filter(vehicle -> vehicleRef.equals(vehicle.getMonitoredVehicleJourney().getVehicleRef().getValue()))
                 .findFirst()
                 .orElse(null);
+    }
+
+    private void awaitCachedVehicle(String vehicleRef) {
+        await().atMost(Duration.ofSeconds(10)).until(() -> getCachedVehicle(vehicleRef), Objects::nonNull);
     }
 
     private static String toXml(VehicleActivityStructure activity) throws Exception {
