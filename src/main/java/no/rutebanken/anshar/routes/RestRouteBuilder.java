@@ -530,9 +530,7 @@ public class RestRouteBuilder extends RouteBuilder {
      */
     private static void setContentType(Exchange p, HttpServletResponse out, String contentType) {
         p.getMessage().setHeader(HttpHeaders.CONTENT_TYPE, contentType);
-        if (out != null) {
-            out.setContentType(contentType);
-        }
+        out.setContentType(contentType);
     }
 
     /**
