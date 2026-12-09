@@ -30,7 +30,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.ReflectionUtils;
-import uk.org.siri.siri21.AbstractItemStructure;
 import uk.org.siri.siri21.CoordinatesStructure;
 import uk.org.siri.siri21.LocationStructure;
 import uk.org.siri.siri21.MessageRefStructure;
@@ -44,13 +43,10 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.SortedSet;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -205,17 +201,6 @@ public class VehicleActivities extends SiriRepository<VehicleActivityStructure> 
         }
 
         return getAll(datasetId);
-    }
-
-
-    public Siri createServiceDelivery(final String lineRef) {
-        SortedSet<VehicleActivityStructure> vehicleActivityStructures = new TreeSet<>(Comparator.comparing(AbstractItemStructure::getRecordedAtTime));
-
-        final Set<SiriObjectStorageKey> lineRefKeys = monitoredVehicles.keySet(createHzLineRefPredicate(lineRef));
-
-        vehicleActivityStructures.addAll(monitoredVehicles.getAll(lineRefKeys).values());
-
-        return siriObjectFactory.createVMServiceDelivery(vehicleActivityStructures);
     }
 
 

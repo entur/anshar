@@ -475,7 +475,7 @@ public class RestRouteBuilder extends RouteBuilder {
 
         if (MediaType.APPLICATION_JSON.equals(p.getIn().getHeader(HttpHeaders.CONTENT_TYPE)) |
             MediaType.APPLICATION_JSON.equals(p.getIn().getHeader(HttpHeaders.ACCEPT))) {
-            p.getMessage().setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON);
+            setContentType(p, out, MediaType.APPLICATION_JSON);
             if (siri21Version) {
                 SiriJson.toJson(response, out.getOutputStream());
             } else {
@@ -490,7 +490,7 @@ public class RestRouteBuilder extends RouteBuilder {
             try {
                 final SiriRecord siriRecord = Jaxb2AvroConverter.convert(response);
 
-                p.getMessage().setHeader(HttpHeaders.CONTENT_TYPE, "application/avro");
+                setContentType(p, out, "application/avro");
                 SiriRecord.getEncoder().encode(siriRecord, out.getOutputStream());
 
             } catch (NullPointerException npe) {
@@ -502,7 +502,7 @@ public class RestRouteBuilder extends RouteBuilder {
             try {
                 final SiriRecord siriRecord = Jaxb2AvroConverter.convert(response);
 
-                p.getMessage().setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON);
+                setContentType(p, out, MediaType.APPLICATION_JSON);
 
                 out.getOutputStream().write(siriRecord.toString().getBytes());
 
@@ -511,7 +511,7 @@ public class RestRouteBuilder extends RouteBuilder {
             }
         }
         else {
-            p.getMessage().setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_XML);
+            setContentType(p, out, MediaType.APPLICATION_XML);
             if (siri21Version) {
                 SiriXml.toXml(response, null, out.getOutputStream());
             } else {
@@ -522,6 +522,15 @@ public class RestRouteBuilder extends RouteBuilder {
                 );
             }
         }
+    }
+
+    /**
+     * Sets the content type on the servlet response before the body is written: a large body is flushed while it
+     * is written, which sends the headers, so a Camel header set here would only arrive after that.
+     */
+    private static void setContentType(Exchange p, HttpServletResponse out, String contentType) {
+        p.getMessage().setHeader(HttpHeaders.CONTENT_TYPE, contentType);
+        out.setContentType(contentType);
     }
 
     /**
