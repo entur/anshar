@@ -178,6 +178,10 @@ public class ETRequestResponseTest extends BaseHttpTest {
     /**
      * The local cache hands out the same objects to every request, so building one response must not change them.
      * A requestor gets copies read from Hazelcast, which are not copied again before they are changed.
+     * <p>
+     * The requestorId case never touches the cached objects, so it only shows that changing the copies does not reach
+     * the cache. Whether shared objects are copied is tested in {@code EstimatedTimetablesTest}, with
+     * {@link no.rutebanken.anshar.data.CachedUpdates#shared()}.
      */
     @ParameterizedTest
     @ValueSource(strings = {"anshar/rest/et", "anshar/rest/et-monitored-cache", "anshar/rest/et?requestorId="})

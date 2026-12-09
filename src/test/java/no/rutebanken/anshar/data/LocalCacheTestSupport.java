@@ -35,6 +35,7 @@ public final class LocalCacheTestSupport {
      * @return the key of the first cached object matching the predicate, once the cache has one
      */
     public static <T> SiriObjectStorageKey awaitCachedKey(SiriRepository<T> repository, Predicate<T> matches) {
+        requireCache(repository);
         return await().atMost(Duration.ofSeconds(10)).until(() -> repository.cache.entrySet().stream()
             .filter(entry -> matches.test(entry.getValue()))
             .map(Map.Entry::getKey)
@@ -46,11 +47,13 @@ public final class LocalCacheTestSupport {
      * Waits until the cached object for the key matches the predicate
      */
     public static <T> T awaitCached(SiriRepository<T> repository, SiriObjectStorageKey key, Predicate<T> matches) {
+        requireCache(repository);
         return await().atMost(Duration.ofSeconds(10)).until(() -> repository.cache.get(key),
             cached -> cached != null && matches.test(cached));
     }
 
     public static <T> T getCached(SiriRepository<T> repository, SiriObjectStorageKey key) {
+        requireCache(repository);
         return repository.cache.get(key);
     }
 
@@ -58,6 +61,7 @@ public final class LocalCacheTestSupport {
      * Replaces the cached object for the key, or removes it if value is null. The main map is not changed.
      */
     public static <T> void setCached(SiriRepository<T> repository, SiriObjectStorageKey key, T value) {
+        requireCache(repository);
         if (value == null) {
             repository.cache.remove(key);
         } else {
@@ -70,5 +74,15 @@ public final class LocalCacheTestSupport {
      */
     public static void commitChanges(SiriRepository<?> repository) {
         repository.commitChanges();
+    }
+
+    /**
+     * The local cache is only filled when it is enabled, so tests using it would otherwise time out or test nothing
+     */
+    private static void requireCache(SiriRepository<?> repository) {
+        if (!repository.isCacheEnabled()) {
+            throw new IllegalStateException("The local cache is disabled for " + repository.getClass().getSimpleName()
+                + ", so it cannot be put behind the main map");
+        }
     }
 }

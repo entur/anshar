@@ -40,7 +40,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import uk.org.siri.siri21.EstimatedVehicleJourney;
+import uk.org.siri.siri21.FacilityConditionStructure;
 import uk.org.siri.siri21.MessageRefStructure;
+import uk.org.siri.siri21.PtSituationElement;
 import uk.org.siri.siri21.Siri;
 import uk.org.siri.siri21.VehicleActivityStructure;
 
@@ -226,12 +228,14 @@ public class SiriLiteRoute extends RestRouteBuilder {
 
                         // Served from the local cache, as /et is
                         Siri response;
+                        final boolean shared;
                         if (lineRef != null) {
                             // All vehicles on the line, regardless of dataset, requestor and maxSize
-                            List<VehicleActivityStructure> lineVehicles = new ArrayList<>(vehicleActivities
+                            final CachedUpdates<VehicleActivityStructure> lineResult = vehicleActivities
                                 .getCachedUpdates(new CachedUpdatesRequest(null, null, null, lineRef, etClientName,
-                                    null, configuration.getTrackingPeriodMinutes(), false))
-                                .updates());
+                                    null, configuration.getTrackingPeriodMinutes(), false));
+                            shared = lineResult.shared();
+                            List<VehicleActivityStructure> lineVehicles = new ArrayList<>(lineResult.updates());
                             lineVehicles.sort(Comparator.comparing(VehicleActivityStructure::getRecordedAtTime,
                                 Comparator.nullsLast(Comparator.naturalOrder())));
                             response = siriObjectFactory.createVMServiceDelivery(lineVehicles);
@@ -249,6 +253,7 @@ public class SiriLiteRoute extends RestRouteBuilder {
                                     configuration.getTrackingPeriodMinutes(),
                                     true
                                 ));
+                            shared = cachedResult.shared();
                             response = siriObjectFactory.createVMServiceDelivery(cachedResult.updates());
                             response.getServiceDelivery().setMoreData(cachedResult.moreData());
                             if (requestorId != null) {
@@ -265,11 +270,9 @@ public class SiriLiteRoute extends RestRouteBuilder {
                         if ("test".equals(originalId)) {
                             outboundAdapters = null;
                         }
-                        // The cache hands out shared objects, so they are copied before the adapters change them.
-                        // Objects read from Hazelcast for a requestor are already copies.
-                        final boolean fromCache = lineRef != null || requestorId == null;
+                        // Objects shared with the local cache are copied before the adapters change them
                         response = SiriValueTransformer.transform(response, outboundAdapters,
-                            fromCache && outboundAdapters != null, false);
+                            shared && outboundAdapters != null, false);
 
                         metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
@@ -388,9 +391,10 @@ public class SiriLiteRoute extends RestRouteBuilder {
                         logger.info("Fetching cached SX-data");
                         // Changes returned to a requestor are read from Hazelcast, as the local cache may not have
                         // the latest version yet
-                        Siri response = siriObjectFactory.createSXServiceDelivery(situations.getCachedUpdates(requestorId,
+                        final CachedUpdates<PtSituationElement> cachedResult = situations.getCachedUpdates(requestorId,
                             datasetId, null, clientTrackingName, null, true
-                        ).updates());
+                        );
+                        Siri response = siriObjectFactory.createSXServiceDelivery(cachedResult.updates());
 
                         List<ValueAdapter> outboundAdapters = mappingAdapterPresets.getOutboundAdapters(
                                                                                         SiriDataType.SITUATION_EXCHANGE,
@@ -398,8 +402,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                                                                                     );
 
                         logger.info("Transforming cached SX-data");
-                        // Only objects from the cache are shared, and copied before the adapters change them
-                        response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
+                        // Objects shared with the local cache are copied before the adapters change them
+                        response = SiriValueTransformer.transform(response, outboundAdapters, cachedResult.shared(), false);
 
                         metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
@@ -428,9 +432,10 @@ public class SiriLiteRoute extends RestRouteBuilder {
                     logger.info("Fetching cached FM-data");
                     // Changes returned to a requestor are read from Hazelcast, as the local cache may not have the
                     // latest version yet
-                    Siri response = siriObjectFactory.createFMServiceDelivery(facilities.getCachedUpdates(requestorId,
+                    final CachedUpdates<FacilityConditionStructure> cachedResult = facilities.getCachedUpdates(requestorId,
                             datasetId, null, clientTrackingName, null, true
-                    ).updates());
+                    );
+                    Siri response = siriObjectFactory.createFMServiceDelivery(cachedResult.updates());
 
                     List<ValueAdapter> outboundAdapters = mappingAdapterPresets.getOutboundAdapters(
                             SiriDataType.SITUATION_EXCHANGE,
@@ -438,8 +443,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                     );
 
                     logger.info("Transforming cached FM-data");
-                    // Only objects from the cache are shared, and copied before the adapters change them
-                    response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
+                    // Objects shared with the local cache are copied before the adapters change them
+                    response = SiriValueTransformer.transform(response, outboundAdapters, cachedResult.shared(), false);
 
                     metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
@@ -495,8 +500,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                                                                                     );
 
                         logger.info("Transforming cached VM-data");
-                        // Only objects from the cache are shared, and copied before the adapters change them
-                        response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
+                        // Objects shared with the local cache are copied before the adapters change them
+                        response = SiriValueTransformer.transform(response, outboundAdapters, cachedResult.shared(), false);
 
                         metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
@@ -539,8 +544,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                     );
 
                     logger.info("Transforming cached ET-data");
-                    // Only objects from the cache are shared, and copied before the adapters change them
-                    response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
+                    // Objects shared with the local cache are copied before the adapters change them
+                    response = SiriValueTransformer.transform(response, outboundAdapters, cachedResult.shared(), false);
 
                     metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 

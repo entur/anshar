@@ -18,6 +18,7 @@ package no.rutebanken.anshar.routes.siri.handlers;
 import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.UnmarshalException;
 import no.rutebanken.anshar.config.AnsharConfiguration;
+import no.rutebanken.anshar.data.CachedUpdates;
 import no.rutebanken.anshar.data.EstimatedTimetables;
 import no.rutebanken.anshar.data.Facilities;
 import no.rutebanken.anshar.data.Situations;
@@ -173,38 +174,45 @@ public class SiriHandler {
             // Changes returned to a requestor are read from Hazelcast, as the local cache may not have the latest
             // version yet
             SiriDataType dataType = null;
+            CachedUpdates<?> cachedResult = null;
             if (hasValues(serviceRequest.getSituationExchangeRequests())) {
                 dataType = SiriDataType.SITUATION_EXCHANGE;
 
-                final Collection<PtSituationElement> elements = situations.getCachedUpdates(requestorRef,
+                final CachedUpdates<PtSituationElement> result = situations.getCachedUpdates(requestorRef,
                     datasetId,
                     null,
                     clientTrackingName,
                     null,
                     true
-                ).updates();
+                );
+                cachedResult = result;
+                final Collection<PtSituationElement> elements = result.updates();
                 logger.info("Returning {} elements from cache", elements.size());
                 serviceResponse =  siriObjectFactory.createSXServiceDelivery(elements);
 
             } else if (hasValues(serviceRequest.getVehicleMonitoringRequests())) {
                 dataType = SiriDataType.VEHICLE_MONITORING;
 
-                final Collection<VehicleActivityStructure> elements = vehicleActivities.getCachedUpdates(
+                final CachedUpdates<VehicleActivityStructure> result = vehicleActivities.getCachedUpdates(
                     requestorRef,
                     datasetId,
                     null,
                     clientTrackingName,
                     null,
                     true
-                ).updates();
+                );
+                cachedResult = result;
+                final Collection<VehicleActivityStructure> elements = result.updates();
                 logger.info("Returning {} elements from cache", elements.size());
                 serviceResponse = siriObjectFactory.createVMServiceDelivery(elements);
 
             } else if (hasValues(serviceRequest.getEstimatedTimetableRequests())) {
                 dataType = SiriDataType.ESTIMATED_TIMETABLE;
 
-                final Collection<EstimatedVehicleJourney> elements = estimatedTimetables.getCachedUpdates(requestorRef,
-                    datasetId, null, clientTrackingName, null, true).updates();
+                final CachedUpdates<EstimatedVehicleJourney> result = estimatedTimetables.getCachedUpdates(requestorRef,
+                    datasetId, null, clientTrackingName, null, true);
+                cachedResult = result;
+                final Collection<EstimatedVehicleJourney> elements = result.updates();
 
                 logger.info("Returning {} elements from cache", elements.size());
                 serviceResponse = siriObjectFactory.createETServiceDelivery(elements);
@@ -212,8 +220,10 @@ public class SiriHandler {
             } else if (hasValues(serviceRequest.getFacilityMonitoringRequests())) {
                 dataType = SiriDataType.FACILITY_MONITORING;
 
-                final Collection<FacilityConditionStructure> elements = facilities.getCachedUpdates(requestorRef,
-                    datasetId, null, clientTrackingName, null, true).updates();
+                final CachedUpdates<FacilityConditionStructure> result = facilities.getCachedUpdates(requestorRef,
+                    datasetId, null, clientTrackingName, null, true);
+                cachedResult = result;
+                final Collection<FacilityConditionStructure> elements = result.updates();
 
                 logger.info("Returning {} elements from cache", elements.size());
                 serviceResponse = siriObjectFactory.createFMServiceDelivery(elements);
@@ -223,11 +233,11 @@ public class SiriHandler {
 
             if (serviceResponse != null) {
                 metrics.countOutgoingData(serviceResponse, SubscriptionSetup.SubscriptionMode.REQUEST_RESPONSE);
-                // Only objects from the cache are shared, and copied before the adapters change them
+                // Objects shared with the local cache are copied before the adapters change them
                 return SiriValueTransformer.transform(
                     serviceResponse,
                     mappingAdapterPresets.getOutboundAdapters(dataType, OutboundIdMappingPolicy.DEFAULT),
-                    requestorRef == null,
+                    cachedResult.shared(),
                     false
                 );
             }
