@@ -386,9 +386,11 @@ public class SiriLiteRoute extends RestRouteBuilder {
                         String clientTrackingName = p.getIn().getHeader(configuration.getTrackingHeaderName(), String.class);
 
                         logger.info("Fetching cached SX-data");
-                        Siri response = siriObjectFactory.createSXServiceDelivery(situations.getAllCachedUpdates(requestorId,
-                            datasetId, clientTrackingName
-                        ));
+                        // Changes returned to a requestor are read from Hazelcast, as the local cache may not have
+                        // the latest version yet
+                        Siri response = siriObjectFactory.createSXServiceDelivery(situations.getCachedUpdates(requestorId,
+                            datasetId, null, clientTrackingName, null, true
+                        ).updates());
 
                         List<ValueAdapter> outboundAdapters = mappingAdapterPresets.getOutboundAdapters(
                                                                                         SiriDataType.SITUATION_EXCHANGE,
@@ -396,7 +398,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                                                                                     );
 
                         logger.info("Transforming cached SX-data");
-                        response = SiriValueTransformer.transform(response, outboundAdapters, true, false);
+                        // Only objects from the cache are shared, and copied before the adapters change them
+                        response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
 
                         metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
@@ -423,9 +426,11 @@ public class SiriLiteRoute extends RestRouteBuilder {
                     String clientTrackingName = p.getIn().getHeader(configuration.getTrackingHeaderName(), String.class);
 
                     logger.info("Fetching cached FM-data");
-                    Siri response = siriObjectFactory.createFMServiceDelivery(facilities.getAllCachedUpdates(requestorId,
-                            datasetId, clientTrackingName
-                    ));
+                    // Changes returned to a requestor are read from Hazelcast, as the local cache may not have the
+                    // latest version yet
+                    Siri response = siriObjectFactory.createFMServiceDelivery(facilities.getCachedUpdates(requestorId,
+                            datasetId, null, clientTrackingName, null, true
+                    ).updates());
 
                     List<ValueAdapter> outboundAdapters = mappingAdapterPresets.getOutboundAdapters(
                             SiriDataType.SITUATION_EXCHANGE,
@@ -433,7 +438,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                     );
 
                     logger.info("Transforming cached FM-data");
-                    response = SiriValueTransformer.transform(response, outboundAdapters, true, false);
+                    // Only objects from the cache are shared, and copied before the adapters change them
+                    response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
 
                     metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
@@ -462,8 +468,10 @@ public class SiriLiteRoute extends RestRouteBuilder {
                         String clientTrackingName = p.getIn().getHeader(configuration.getTrackingHeaderName(), String.class);
 
                         logger.info("Fetching cached VM-data");
+                        // Changes returned to a requestor are read from Hazelcast, as the local cache may not have
+                        // the latest version yet
                         final CachedUpdates<VehicleActivityStructure> cachedResult = vehicleActivities
-                            .getCachedUpdates(requestorId, datasetId, lineRef, clientTrackingName, maxSize);
+                            .getCachedUpdates(requestorId, datasetId, lineRef, clientTrackingName, maxSize, true);
                         final Collection<VehicleActivityStructure> cachedUpdates = cachedResult.updates();
                         List<String> excludedIdList = getParameterValuesAsList(p.getIn(), PARAM_EXCLUDED_DATASET_ID);
 
@@ -487,7 +495,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                                                                                     );
 
                         logger.info("Transforming cached VM-data");
-                        response = SiriValueTransformer.transform(response, outboundAdapters, true, false);
+                        // Only objects from the cache are shared, and copied before the adapters change them
+                        response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
 
                         metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
@@ -516,8 +525,10 @@ public class SiriLiteRoute extends RestRouteBuilder {
                     String clientTrackingName = p.getIn().getHeader(configuration.getTrackingHeaderName(), String.class);
 
                     logger.info("Fetching cached ET-data");
+                    // Changes returned to a requestor are read from Hazelcast, as the local cache may not have the
+                    // latest version yet
                     final CachedUpdates<EstimatedVehicleJourney> cachedResult = estimatedTimetables.getCachedUpdates(requestorId,
-                            datasetId, lineRef, clientTrackingName, maxSize
+                            datasetId, lineRef, clientTrackingName, maxSize, true
                     );
                     Siri response = siriObjectFactory.createETServiceDelivery(cachedResult.updates());
                     response.getServiceDelivery().setMoreData(cachedResult.moreData());
@@ -528,7 +539,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                     );
 
                     logger.info("Transforming cached ET-data");
-                    response = SiriValueTransformer.transform(response, outboundAdapters, true, false);
+                    // Only objects from the cache are shared, and copied before the adapters change them
+                    response = SiriValueTransformer.transform(response, outboundAdapters, requestorId == null, false);
 
                     metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 

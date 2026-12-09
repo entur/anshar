@@ -16,7 +16,9 @@
 package no.rutebanken.anshar.integration;
 
 import io.restassured.http.ContentType;
+import io.restassured.path.xml.XmlPath;
 import no.rutebanken.anshar.config.AnsharConfiguration;
+import no.rutebanken.anshar.data.SiriObjectStorageKey;
 import no.rutebanken.anshar.data.VehicleActivities;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
 import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
@@ -40,10 +42,19 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Predicate;
 
 import static io.restassured.RestAssured.given;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.awaitCached;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.awaitCachedKey;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.commitChanges;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.getCached;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.setCached;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
@@ -375,6 +386,73 @@ public class VMRequestResponseTest extends BaseHttpTest {
         // Same object, not replaced by an update in the meantime
         assertSame(cached, getCachedVehicle());
         assertEquals(before, toXml(cached), "The request changed the cached vehicle");
+    }
+
+    /**
+     * The local cache is updated asynchronously, and may not yet have the version that made a vehicle pending for a
+     * requestor. That version must be returned anyway, as the vehicle is no longer pending afterwards.
+     */
+    @Test
+    public void testLiteVMCacheRequestForRequestorDoesNotLoseChangesWhenCacheIsBehind() {
+        repo.clearAll();
+        final String path = "anshar/rest/vm-cache?requestorId=lagging-cache-" + UUID.randomUUID();
+        final String updatedRef = "lagging-updated";
+        final String newRef = "lagging-new";
+        final ZonedDateTime firstVersionTime = ZonedDateTime.now();
+        final ZonedDateTime secondVersionTime = firstVersionTime.plusSeconds(30);
+
+        repo.add(dataSource, createVersionedVehicle(firstVersionTime, updatedRef, "1.0"));
+        final SiriObjectStorageKey updatedKey = awaitCachedKey(repo, isVehicle(updatedRef));
+        final VehicleActivityStructure firstVersion = getCached(repo, updatedKey);
+
+        // First request starts tracking
+        getBearingsByVehicle(path);
+
+        // An update and a new vehicle, both in the cache before it is set back
+        repo.add(dataSource, createVersionedVehicle(secondVersionTime, updatedRef, "2.0"));
+        repo.add(dataSource, createVersionedVehicle(secondVersionTime, newRef, "2.0"));
+        final SiriObjectStorageKey newKey = awaitCachedKey(repo, isVehicle(newRef));
+        awaitCached(repo, updatedKey, vehicle -> secondVersionTime.isEqual(vehicle.getRecordedAtTime()));
+        commitChanges(repo);
+
+        // The cache is behind: the old version of one vehicle, and no new vehicle yet
+        setCached(repo, updatedKey, firstVersion);
+        setCached(repo, newKey, null);
+
+        final Map<String, String> returned = getBearingsByVehicle(path);
+        assertEquals("2.0", returned.get(updatedRef), "The latest version should be returned: " + returned);
+        assertEquals("2.0", returned.get(newRef), "The new vehicle should be returned: " + returned);
+    }
+
+    private VehicleActivityStructure createVersionedVehicle(ZonedDateTime recordedAtTime, String vehicleRef, String bearing) {
+        VehicleActivityStructure vehicle = createVehicleActivityStructure(recordedAtTime, vehicleRef, dataSource);
+        vehicle.getMonitoredVehicleJourney().setBearing(Float.valueOf(bearing));
+        return vehicle;
+    }
+
+    private static Predicate<VehicleActivityStructure> isVehicle(String vehicleRef) {
+        return vehicle -> vehicleRef.equals(vehicle.getMonitoredVehicleJourney().getVehicleRef().getValue());
+    }
+
+    /**
+     * @return Bearing of each returned vehicle, by VehicleRef
+     */
+    private static Map<String, String> getBearingsByVehicle(String path) {
+        final XmlPath response = given()
+                .when()
+                    .get(path)
+                .then()
+                    .statusCode(200)
+                .extract()
+                    .xmlPath();
+        final String journeys = "Siri.ServiceDelivery.VehicleMonitoringDelivery.VehicleActivity.MonitoredVehicleJourney";
+        final Map<String, String> result = new HashMap<>();
+        final int count = response.getList(journeys + ".VehicleRef", String.class).size();
+        for (int i = 0; i < count; i++) {
+            result.put(response.getString(journeys + "[" + i + "].VehicleRef"),
+                response.getString(journeys + "[" + i + "].Bearing"));
+        }
+        return result;
     }
 
     private VehicleActivityStructure getCachedVehicle() {

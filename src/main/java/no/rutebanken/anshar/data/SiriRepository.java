@@ -394,8 +394,22 @@ abstract class SiriRepository<T> {
     public CachedUpdates<T> getCachedUpdates(
             String requestorId, String datasetId, String lineRef, String clientTrackingName, Integer maxSize
     ) {
+        return getCachedUpdates(requestorId, datasetId, lineRef, clientTrackingName, maxSize, false);
+    }
+
+    /**
+     * As {@link #getCachedUpdates(String, String, String, String, Integer)}
+     *
+     * @param readTrackedFromMainMap see {@link CachedUpdatesRequest#readTrackedFromMainMap()}. Objects returned to a
+     *                               requestor are then copies, while objects returned without a requestorId are
+     *                               still the shared cached instances.
+     */
+    public CachedUpdates<T> getCachedUpdates(
+            String requestorId, String datasetId, String lineRef, String clientTrackingName, Integer maxSize,
+            boolean readTrackedFromMainMap
+    ) {
         return getCachedUpdates(new CachedUpdatesRequest(requestorId, datasetId, null, lineRef, clientTrackingName,
-            maxSize, CACHED_UPDATES_TRACKING_MINUTES, false));
+            maxSize, CACHED_UPDATES_TRACKING_MINUTES, readTrackedFromMainMap));
     }
 
     /**
