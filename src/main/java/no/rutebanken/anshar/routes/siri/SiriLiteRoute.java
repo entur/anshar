@@ -619,7 +619,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
 //                logger.info("IP: '{}' and uri '{}' mapped to requestorId: '{}'", clientIpAddress, uri, requestorId);
 //            }
 //        }
-        return requestorId;
+        // A blank requestorId would be tracked as one requestor shared by every client sending it
+        return requestorId == null || requestorId.isBlank() ? null : requestorId;
     }
 
 }

@@ -226,6 +226,24 @@ public class ETRequestResponseTest extends BaseHttpTest {
     }
 
     /**
+     * A blank requestorId is the same as none, so every request gets the current data instead of what has changed
+     * since another client's request
+     */
+    @Test
+    public void testLiteETRequestWithBlankRequestorIdIsNotTracked() {
+        repo.clearAll();
+        repo.add(dataSource, createVersionedJourney(LAGGING_UPDATED_REF, "version-1"));
+        awaitCachedKey(repo, isJourney(LAGGING_UPDATED_REF));
+        // Committed now, so a tracked requestor would not get the journey as a change on its second request
+        commitChanges(repo);
+
+        for (int i = 0; i < 2; i++) {
+            final Map<String, String> returned = getVehicleRefsByJourney("anshar/rest/et?requestorId=");
+            assertEquals("version-1", returned.get(LAGGING_UPDATED_REF), "Request " + i + " should return the journey: " + returned);
+        }
+    }
+
+    /**
      * The local cache is updated asynchronously, and may not yet have the version that made a journey pending for a
      * requestor. That version must be returned anyway, as the journey is no longer pending afterwards.
      */
