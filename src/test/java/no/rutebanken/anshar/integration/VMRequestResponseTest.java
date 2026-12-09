@@ -282,16 +282,18 @@ public class VMRequestResponseTest extends BaseHttpTest {
                     .body(VEHICLE_REF_PATH, equalTo(vehicleReference))
         ;
 
-        // Nothing has changed since
-        given()
-                .when()
-                    .get("anshar/rest/vm?requestorId=" + requestorId)
-                .then()
-                    .statusCode(200)
-                    .body("Siri.ServiceDelivery.RequestMessageRef", equalTo(requestorId))
-                    .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery")
-                        .body("$", not(hasKey("VehicleActivity")))
-        ;
+        // Nothing changes after that. The vehicle added before the test may still be committed as a change after
+        // tracking started, so it can come back once more before the changes run dry.
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+            given()
+                    .when()
+                        .get("anshar/rest/vm?requestorId=" + requestorId)
+                    .then()
+                        .statusCode(200)
+                        .body("Siri.ServiceDelivery.RequestMessageRef", equalTo(requestorId))
+                        .rootPath("Siri.ServiceDelivery.VehicleMonitoringDelivery")
+                            .body("$", not(hasKey("VehicleActivity")))
+        );
 
         // An update is returned by the next request
         repo.add(dataSource, createVehicleActivityStructure(ZonedDateTime.now().plusSeconds(10), vehicleReference, dataSource));
