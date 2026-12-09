@@ -257,6 +257,55 @@ public class EstimatedTimetablesTest extends SpringBootBaseTest {
         assertFalse(estimatedTimetables.getCachedUpdates(null, datasetId, null, null, 5).moreData());
     }
 
+    /**
+     * Callers copy shared objects before changing them, so shared must be true exactly when the cached instances are
+     * returned
+     */
+    @Test
+    public void testCachedUpdatesReportWhetherObjectsAreSharedWithTheCache() {
+        final String datasetId = "shared-flag";
+        EstimatedVehicleJourney journey = createEstimatedVehicleJourney("shared-flag-0", "4321", 0, 30, ZonedDateTime.now().plusHours(1), true);
+        journey.setMonitored(true);
+        estimatedTimetables.add(datasetId, journey);
+        final SiriObjectStorageKey key = LocalCacheTestSupport.awaitCachedKey(estimatedTimetables,
+            cached -> "shared-flag-0".equals(cached.getLineRef().getValue()));
+        final EstimatedVehicleJourney cachedInstance = LocalCacheTestSupport.getCached(estimatedTimetables, key);
+
+        // Without a requestor, the cached instances are returned
+        assertShared(true, cachedInstance, estimatedTimetables.getCachedUpdates(null, datasetId, null, null, null, true));
+
+        // A requestor reading from the main map gets copies, on the first request and on later ones
+        final String mainMapRequestor = UUID.randomUUID().toString();
+        assertShared(false, cachedInstance,
+            estimatedTimetables.getCachedUpdates(mainMapRequestor, datasetId, null, null, null, true));
+
+        // A requestor reading from the cache gets the cached instances
+        final String cacheRequestor = UUID.randomUUID().toString();
+        assertShared(true, cachedInstance,
+            estimatedTimetables.getCachedUpdates(cacheRequestor, datasetId, null, null, null));
+
+        // Both requestors get the update on their next request
+        final ZonedDateTime delayed = ZonedDateTime.now().plusHours(2);
+        journey.getEstimatedCalls().getEstimatedCalls().forEach(call -> call.setExpectedDepartureTime(delayed));
+        journey.setRecordedAtTime(ZonedDateTime.now());
+        estimatedTimetables.add(datasetId, journey);
+        LocalCacheTestSupport.commitChanges(estimatedTimetables);
+        final EstimatedVehicleJourney updatedInstance = LocalCacheTestSupport.awaitCached(estimatedTimetables, key,
+            cached -> delayed.isEqual(cached.getEstimatedCalls().getEstimatedCalls().get(0).getExpectedDepartureTime()));
+        assertShared(false, updatedInstance,
+            estimatedTimetables.getCachedUpdates(mainMapRequestor, datasetId, null, null, null, true));
+        assertShared(true, updatedInstance,
+            estimatedTimetables.getCachedUpdates(cacheRequestor, datasetId, null, null, null));
+    }
+
+    private static void assertShared(boolean shared, EstimatedVehicleJourney cachedInstance,
+                                     CachedUpdates<EstimatedVehicleJourney> result) {
+        assertEquals(1, result.updates().size(), "Expected the journey, got " + result.updates());
+        assertEquals(shared, result.shared());
+        assertEquals(shared, result.updates().iterator().next() == cachedInstance,
+            shared ? "Expected the cached instance" : "Expected a copy, not the cached instance");
+    }
+
     @Test
     public void testCachedUpdatesBackToBackRequestsReturnNoDuplicates() {
         final String datasetId = "paging-fast";

@@ -144,6 +144,13 @@ abstract class SiriRepository<T> {
     private volatile long datasetSizeSnapshotTime;
     private java.util.function.Predicate<T> includeInCachePredicate;
 
+    /**
+     * @return true if a local copy of the data is kept in {@link #cache}
+     */
+    boolean isCacheEnabled() {
+        return cacheEnabled;
+    }
+
     protected SiriRepository (SiriDataType siriDataType) {
         this.SIRI_DATA_TYPE = siriDataType;
     }
@@ -394,8 +401,22 @@ abstract class SiriRepository<T> {
     public CachedUpdates<T> getCachedUpdates(
             String requestorId, String datasetId, String lineRef, String clientTrackingName, Integer maxSize
     ) {
+        return getCachedUpdates(requestorId, datasetId, lineRef, clientTrackingName, maxSize, false);
+    }
+
+    /**
+     * As {@link #getCachedUpdates(String, String, String, String, Integer)}
+     *
+     * @param readTrackedFromMainMap see {@link CachedUpdatesRequest#readTrackedFromMainMap()}. Objects returned to a
+     *                               requestor are then copies, while objects returned without a requestorId are
+     *                               still the shared cached instances - see {@link CachedUpdates#shared()}.
+     */
+    public CachedUpdates<T> getCachedUpdates(
+            String requestorId, String datasetId, String lineRef, String clientTrackingName, Integer maxSize,
+            boolean readTrackedFromMainMap
+    ) {
         return getCachedUpdates(new CachedUpdatesRequest(requestorId, datasetId, null, lineRef, clientTrackingName,
-            maxSize, CACHED_UPDATES_TRACKING_MINUTES, false));
+            maxSize, CACHED_UPDATES_TRACKING_MINUTES, readTrackedFromMainMap));
     }
 
     /**
@@ -411,7 +432,7 @@ abstract class SiriRepository<T> {
                 .limit(limit)
                 .map(Map.Entry::getValue)
                 .collect(Collectors.toList());
-            return new CachedUpdates<>(updates, snapshot.size() > updates.size());
+            return new CachedUpdates<>(updates, snapshot.size() > updates.size(), cacheEnabled);
         }
 
         requestorRefRepository.touchRequestorRef(requestorId,
@@ -451,7 +472,8 @@ abstract class SiriRepository<T> {
         // Changes not matching the request are dropped, matching changes held back are kept for the next request
         final Set<SiriObjectStorageKey> claimed = claimChanges(request.requestorId(), selected, notMatching);
 
-        return new CachedUpdates<>(getValues(claimed, request.readTrackedFromMainMap()), matching.size() > selected.size());
+        final boolean fromMainMap = request.readTrackedFromMainMap() || !cacheEnabled;
+        return new CachedUpdates<>(getValues(claimed, fromMainMap), matching.size() > selected.size(), !fromMainMap);
     }
 
     /**
@@ -473,9 +495,12 @@ abstract class SiriRepository<T> {
         }
         takeChanges(request.requestorId(), new PendingChanges(snapshotKeys, true), selected);
 
+        if (!cacheEnabled || !request.readTrackedFromMainMap()) {
+            // Without the local cache, the snapshot is already read from the main map
+            return new CachedUpdates<>(updates, snapshotKeys.size() > selected.size(), cacheEnabled);
+        }
         // A version newer than the cached one may have been committed before tracking started
-        final Collection<T> values = request.readTrackedFromMainMap() ? getValues(selected, true) : updates;
-        return new CachedUpdates<>(values, snapshotKeys.size() > selected.size());
+        return new CachedUpdates<>(getValues(selected, true), snapshotKeys.size() > selected.size(), false);
     }
 
     /**
