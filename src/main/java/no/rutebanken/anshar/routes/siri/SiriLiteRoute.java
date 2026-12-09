@@ -21,6 +21,7 @@ import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.data.EstimatedTimetables;
 import no.rutebanken.anshar.data.Facilities;
 import no.rutebanken.anshar.data.CachedUpdates;
+import no.rutebanken.anshar.data.CachedUpdatesRequest;
 import no.rutebanken.anshar.data.Situations;
 import no.rutebanken.anshar.data.VehicleActivities;
 import no.rutebanken.anshar.metrics.PrometheusMetricsService;
@@ -228,22 +229,26 @@ public class SiriLiteRoute extends RestRouteBuilder {
                         if (lineRef != null) {
                             // All vehicles on the line, regardless of dataset, requestor and maxSize
                             List<VehicleActivityStructure> lineVehicles = new ArrayList<>(vehicleActivities
-                                .getCachedUpdates(null, null, null, lineRef, etClientName, null,
-                                    configuration.getTrackingPeriodMinutes())
+                                .getCachedUpdates(new CachedUpdatesRequest(null, null, null, lineRef, etClientName,
+                                    null, configuration.getTrackingPeriodMinutes(), false))
                                 .updates());
                             lineVehicles.sort(Comparator.comparing(VehicleActivityStructure::getRecordedAtTime,
                                 Comparator.nullsLast(Comparator.naturalOrder())));
                             response = siriObjectFactory.createVMServiceDelivery(lineVehicles);
                         } else {
+                            // Changes returned to a requestor are read from Hazelcast, as the local cache may
+                            // not have the latest version yet
                             final CachedUpdates<VehicleActivityStructure> cachedResult = vehicleActivities.getCachedUpdates(
-                                requestorId,
-                                datasetId == null || datasetId.isEmpty() ? null : datasetId,
-                                excludedIdList,
-                                null,
-                                etClientName,
-                                maxSize,
-                                configuration.getTrackingPeriodMinutes()
-                            );
+                                new CachedUpdatesRequest(
+                                    requestorId,
+                                    datasetId == null || datasetId.isEmpty() ? null : datasetId,
+                                    excludedIdList,
+                                    null,
+                                    etClientName,
+                                    maxSize,
+                                    configuration.getTrackingPeriodMinutes(),
+                                    true
+                                ));
                             response = siriObjectFactory.createVMServiceDelivery(cachedResult.updates());
                             response.getServiceDelivery().setMoreData(cachedResult.moreData());
                             if (requestorId != null) {
@@ -260,8 +265,11 @@ public class SiriLiteRoute extends RestRouteBuilder {
                         if ("test".equals(originalId)) {
                             outboundAdapters = null;
                         }
-                        // The cache hands out shared objects - copy before transforming
-                        response = SiriValueTransformer.transform(response, outboundAdapters, true, false);
+                        // The cache hands out shared objects, so they are copied before the adapters change them.
+                        // Objects read from Hazelcast for a requestor are already copies.
+                        final boolean fromCache = lineRef != null || requestorId == null;
+                        response = SiriValueTransformer.transform(response, outboundAdapters,
+                            fromCache && outboundAdapters != null, false);
 
                         metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 

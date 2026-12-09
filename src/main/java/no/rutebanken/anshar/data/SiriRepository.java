@@ -394,24 +394,19 @@ abstract class SiriRepository<T> {
     public CachedUpdates<T> getCachedUpdates(
             String requestorId, String datasetId, String lineRef, String clientTrackingName, Integer maxSize
     ) {
-        return getCachedUpdates(requestorId, datasetId, null, lineRef, clientTrackingName, maxSize,
-            CACHED_UPDATES_TRACKING_MINUTES);
+        return getCachedUpdates(new CachedUpdatesRequest(requestorId, datasetId, null, lineRef, clientTrackingName,
+            maxSize, CACHED_UPDATES_TRACKING_MINUTES, false));
     }
 
     /**
-     * As {@link #getCachedUpdates(String, String, String, String, Integer)}, and also leaves out objects from
-     * excludedDatasetIds before maxSize is applied. As in {@link #filterIdsByDataset}, excludedDatasetIds takes
-     * precedence over datasetId. Changes are tracked for the requestor for trackingPeriodMinutes.
+     * As {@link #getCachedUpdates(String, String, String, String, Integer)}, with the options in the request
      */
-    public CachedUpdates<T> getCachedUpdates(
-            String requestorId, String datasetId, List<String> excludedDatasetIds, String lineRef,
-            String clientTrackingName, Integer maxSize, int trackingPeriodMinutes
-    ) {
-        final int limit = maxSize == null ? Integer.MAX_VALUE : maxSize;
-        final java.util.function.Predicate<SiriObjectStorageKey> requested = requestedKeys(datasetId, excludedDatasetIds, lineRef);
+    public CachedUpdates<T> getCachedUpdates(CachedUpdatesRequest request) {
+        final String requestorId = request.requestorId();
+        final int limit = request.maxSize() == null ? Integer.MAX_VALUE : request.maxSize();
 
         if (requestorId == null) {
-            final List<Map.Entry<SiriObjectStorageKey, T>> snapshot = getCachedSnapshot(datasetId, excludedDatasetIds, lineRef);
+            final List<Map.Entry<SiriObjectStorageKey, T>> snapshot = getCachedSnapshot(request);
             final List<T> updates = snapshot.stream()
                 .limit(limit)
                 .map(Map.Entry::getValue)
@@ -420,64 +415,78 @@ abstract class SiriRepository<T> {
         }
 
         requestorRefRepository.touchRequestorRef(requestorId,
-            datasetId,
-            clientTrackingName,
+            request.datasetId(),
+            request.clientTrackingName(),
             SIRI_DATA_TYPE
         );
 
         try {
             final Set<SiriObjectStorageKey> trackedChanges = changesMap.get(requestorId);
-
             if (trackedChanges != null) {
-                final List<SiriObjectStorageKey> matching = new ArrayList<>();
-                final Set<SiriObjectStorageKey> notMatching = new HashSet<>();
-                for (SiriObjectStorageKey key : trackedChanges) {
-                    if (requested.test(key)) {
-                        matching.add(key);
-                    } else {
-                        notMatching.add(key);
-                    }
-                }
-
-                final Set<SiriObjectStorageKey> selected = new HashSet<>(matching.subList(0, Math.min(limit, matching.size())));
-
-                // Changes not matching the request are dropped, matching changes held back are kept for the next request
-                final Set<SiriObjectStorageKey> claimed = claimChanges(requestorId, selected, notMatching);
-
-                return new CachedUpdates<>(getCachedValues(claimed), matching.size() > selected.size());
+                return getTrackedChanges(request, trackedChanges, limit);
             }
-
-            // First request from this requestor - return current data
-            startTracking(requestorId, trackingPeriodMinutes, TimeUnit.MINUTES);
-
-            final List<Map.Entry<SiriObjectStorageKey, T>> snapshot = getCachedSnapshot(datasetId, excludedDatasetIds, lineRef);
-            final List<T> updates = new ArrayList<>();
-            final Set<SiriObjectStorageKey> snapshotKeys = new HashSet<>();
-            final Set<SiriObjectStorageKey> selected = new HashSet<>();
-            for (Map.Entry<SiriObjectStorageKey, T> entry : snapshot) {
-                snapshotKeys.add(entry.getKey());
-                if (updates.size() < limit) {
-                    updates.add(entry.getValue());
-                    selected.add(entry.getKey());
-                }
-            }
-            takeChanges(requestorId, new PendingChanges(snapshotKeys, true), selected);
-
-            return new CachedUpdates<>(updates, snapshotKeys.size() > selected.size());
-
+            return getFirstRequestSnapshot(request, limit);
         } finally {
-            refreshTracking(requestorId, trackingPeriodMinutes, TimeUnit.MINUTES);
+            refreshTracking(requestorId, request.trackingPeriodMinutes(), TimeUnit.MINUTES);
         }
+    }
+
+    /**
+     * Returns what has changed since the requestor's last request
+     */
+    private CachedUpdates<T> getTrackedChanges(CachedUpdatesRequest request, Set<SiriObjectStorageKey> trackedChanges, int limit) {
+        final java.util.function.Predicate<SiriObjectStorageKey> requested = requestedKeys(request);
+        final List<SiriObjectStorageKey> matching = new ArrayList<>();
+        final Set<SiriObjectStorageKey> notMatching = new HashSet<>();
+        for (SiriObjectStorageKey key : trackedChanges) {
+            if (requested.test(key)) {
+                matching.add(key);
+            } else {
+                notMatching.add(key);
+            }
+        }
+
+        final Set<SiriObjectStorageKey> selected = new HashSet<>(matching.subList(0, Math.min(limit, matching.size())));
+
+        // Changes not matching the request are dropped, matching changes held back are kept for the next request
+        final Set<SiriObjectStorageKey> claimed = claimChanges(request.requestorId(), selected, notMatching);
+
+        return new CachedUpdates<>(getValues(claimed, request.readTrackedFromMainMap()), matching.size() > selected.size());
+    }
+
+    /**
+     * First request from this requestor - starts tracking changes, and returns current data
+     */
+    private CachedUpdates<T> getFirstRequestSnapshot(CachedUpdatesRequest request, int limit) {
+        startTracking(request.requestorId(), request.trackingPeriodMinutes(), TimeUnit.MINUTES);
+
+        final List<Map.Entry<SiriObjectStorageKey, T>> snapshot = getCachedSnapshot(request);
+        final List<T> updates = new ArrayList<>();
+        final Set<SiriObjectStorageKey> snapshotKeys = new HashSet<>();
+        final Set<SiriObjectStorageKey> selected = new HashSet<>();
+        for (Map.Entry<SiriObjectStorageKey, T> entry : snapshot) {
+            snapshotKeys.add(entry.getKey());
+            if (updates.size() < limit) {
+                updates.add(entry.getValue());
+                selected.add(entry.getKey());
+            }
+        }
+        takeChanges(request.requestorId(), new PendingChanges(snapshotKeys, true), selected);
+
+        // A version newer than the cached one may have been committed before tracking started
+        final Collection<T> values = request.readTrackedFromMainMap() ? getValues(selected, true) : updates;
+        return new CachedUpdates<>(values, snapshotKeys.size() > selected.size());
     }
 
     /**
      * Matches keys the same way as {@link #filterIdsByDataset}: excludedDatasetIds, if any, takes precedence over
      * datasetId
      */
-    private static java.util.function.Predicate<SiriObjectStorageKey> requestedKeys(
-            String datasetId, List<String> excludedDatasetIds, String lineRef
-    ) {
-        final boolean excluding = excludedDatasetIds != null && !excludedDatasetIds.isEmpty();
+    private static java.util.function.Predicate<SiriObjectStorageKey> requestedKeys(CachedUpdatesRequest request) {
+        final String datasetId = request.datasetId();
+        final List<String> excludedDatasetIds = request.excludedDatasetIds();
+        final String lineRef = request.lineRef();
+        final boolean excluding = isExcluding(request);
         return key -> {
             final boolean datasetMatches = excluding ?
                 !excludedDatasetIds.contains(key.getCodespaceId()) :
@@ -486,12 +495,20 @@ abstract class SiriRepository<T> {
         };
     }
 
+    private static boolean isExcluding(CachedUpdatesRequest request) {
+        return request.excludedDatasetIds() != null && !request.excludedDatasetIds().isEmpty();
+    }
+
     /**
-     * @return cached objects for the given keys - keys without a cached object are skipped
+     * @param fromMainMap read from the main map instead of the local cache
+     * @return objects for the given keys - keys without an object are skipped
      */
-    private List<T> getCachedValues(Collection<SiriObjectStorageKey> keys) {
+    private List<T> getValues(Collection<SiriObjectStorageKey> keys, boolean fromMainMap) {
+        if (keys.isEmpty()) {
+            return new ArrayList<>();
+        }
         List<T> updates = new ArrayList<>();
-        if (cacheEnabled) {
+        if (cacheEnabled && !fromMainMap) {
             for (SiriObjectStorageKey key : keys) {
                 final T element = cache.get(key);
                 if (element != null) {
@@ -499,7 +516,6 @@ abstract class SiriRepository<T> {
                 }
             }
         } else {
-            // No local copy - read from main map
             for (T element : getMainMap().getAll(new HashSet<>(keys)).values()) {
                 if (includeInCachePredicate == null || includeInCachePredicate.test(element)) {
                     updates.add(element);
@@ -510,29 +526,12 @@ abstract class SiriRepository<T> {
     }
 
     /**
-     * @return all cached entries matching datasetId and lineRef
+     * @return all cached entries matching the request
      */
-    private List<Map.Entry<SiriObjectStorageKey, T>> getCachedSnapshot(String datasetId, List<String> excludedDatasetIds, String lineRef) {
-        final java.util.function.Predicate<SiriObjectStorageKey> requested = requestedKeys(datasetId, excludedDatasetIds, lineRef);
+    private List<Map.Entry<SiriObjectStorageKey, T>> getCachedSnapshot(CachedUpdatesRequest request) {
+        final java.util.function.Predicate<SiriObjectStorageKey> requested = requestedKeys(request);
         if (!cacheEnabled) {
-            // No local copy - read from main map, filtering is done by the cluster-members
-            Predicate<SiriObjectStorageKey, T> keyPredicate = getCachedDataPredicate();
-            final boolean excluding = excludedDatasetIds != null && !excludedDatasetIds.isEmpty();
-            if (datasetId != null && !excluding) {
-                Predicate<SiriObjectStorageKey, T> datasetPredicate = createHzCodespacePredicate(datasetId);
-                keyPredicate = keyPredicate == null ? datasetPredicate : Predicates.and(keyPredicate, datasetPredicate);
-            }
-            if (lineRef != null) {
-                Predicate<SiriObjectStorageKey, T> lineRefPredicate = createHzLineRefPredicate(lineRef);
-                keyPredicate = keyPredicate == null ? lineRefPredicate : Predicates.and(keyPredicate, lineRefPredicate);
-            }
-            Set<Map.Entry<SiriObjectStorageKey, T>> entries = keyPredicate == null ? getMainMap().entrySet() : getMainMap().entrySet(keyPredicate);
-            return entries
-                .stream()
-                .filter((entry) -> entry.getValue() != null)
-                .filter((entry) -> requested.test(entry.getKey()))
-                .filter((entry) -> includeInCachePredicate == null || includeInCachePredicate.test(entry.getValue()))
-                .toList();
+            return getMainMapSnapshot(request, requested);
         }
 
         return cache
@@ -541,6 +540,32 @@ abstract class SiriRepository<T> {
             .filter((entry) -> entry.getValue() != null)
             .filter((entry) -> requested.test(entry.getKey()))
             .toList();
+    }
+
+    /**
+     * No local copy - read from main map, filtering is done by the cluster-members
+     */
+    private List<Map.Entry<SiriObjectStorageKey, T>> getMainMapSnapshot(
+            CachedUpdatesRequest request, java.util.function.Predicate<SiriObjectStorageKey> requested
+    ) {
+        Predicate<SiriObjectStorageKey, T> keyPredicate = getCachedDataPredicate();
+        if (request.datasetId() != null && !isExcluding(request)) {
+            keyPredicate = and(keyPredicate, createHzCodespacePredicate(request.datasetId()));
+        }
+        if (request.lineRef() != null) {
+            keyPredicate = and(keyPredicate, createHzLineRefPredicate(request.lineRef()));
+        }
+        Set<Map.Entry<SiriObjectStorageKey, T>> entries = keyPredicate == null ? getMainMap().entrySet() : getMainMap().entrySet(keyPredicate);
+        return entries
+            .stream()
+            .filter((entry) -> entry.getValue() != null)
+            .filter((entry) -> requested.test(entry.getKey()))
+            .filter((entry) -> includeInCachePredicate == null || includeInCachePredicate.test(entry.getValue()))
+            .toList();
+    }
+
+    private static <K, V> Predicate<K, V> and(Predicate<K, V> first, Predicate<K, V> second) {
+        return first == null ? second : Predicates.and(first, second);
     }
 
     void initBufferCommitter(IMap<String, Instant> lastUpdateRequested, IMap<String, Set<SiriObjectStorageKey>> changesMap, int commitFrequency) {

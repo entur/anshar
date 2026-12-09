@@ -37,7 +37,9 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -455,6 +457,56 @@ public class VehicleActivitiesTest extends SpringBootBaseTest {
         for (VehicleActivityStructure activity : vehicleActivities) {
             assertFalse(activity.getMonitoredVehicleJourney().getDataSource().equals(excludedDatasetId));
         }
+    }
+
+    /**
+     * The local cache is updated asynchronously, so it may be behind the change that made a key pending for a
+     * requestor. The change is claimed when it is returned, so it must be read from the main map, or it is lost.
+     */
+    @Test
+    public void testChangesForRequestorAreNotLostWhenCacheIsBehind() {
+        final String datasetId = "lagging-cache";
+        final String updatedVehicleRef = "lagging-updated";
+        final String newVehicleRef = "lagging-new";
+        final CachedUpdatesRequest request = new CachedUpdatesRequest("lagging-cache-" + UUID.randomUUID(),
+            null, null, null, null, null, 10, true);
+
+        final ZonedDateTime firstVersionTime = ZonedDateTime.now();
+        vehicleActivities.add(datasetId, createVehicleActivityStructure(firstVersionTime, updatedVehicleRef));
+        final SiriObjectStorageKey updatedKey = awaitCachedKey(updatedVehicleRef);
+        final VehicleActivityStructure firstVersion = vehicleActivities.cache.get(updatedKey);
+
+        // First request starts tracking
+        vehicleActivities.getCachedUpdates(request);
+
+        // An update and a new vehicle, both in the cache before it is set back
+        final ZonedDateTime secondVersionTime = firstVersionTime.plusSeconds(30);
+        vehicleActivities.add(datasetId, createVehicleActivityStructure(secondVersionTime, updatedVehicleRef));
+        vehicleActivities.add(datasetId, createVehicleActivityStructure(secondVersionTime, newVehicleRef));
+        final SiriObjectStorageKey newKey = awaitCachedKey(newVehicleRef);
+        await().atMost(Duration.ofSeconds(10)).until(() ->
+            secondVersionTime.isEqual(vehicleActivities.cache.get(updatedKey).getRecordedAtTime()));
+        vehicleActivities.commitChanges();
+
+        // The cache is behind: the old version of one vehicle, and no new vehicle yet
+        vehicleActivities.cache.put(updatedKey, firstVersion);
+        vehicleActivities.cache.remove(newKey);
+
+        Map<String, ZonedDateTime> returned = new HashMap<>();
+        vehicleActivities.getCachedUpdates(request).updates().forEach(vehicle -> returned.put(
+            vehicle.getMonitoredVehicleJourney().getVehicleRef().getValue(), vehicle.getRecordedAtTime()));
+
+        assertEquals(2, returned.size(), "Both changes should be returned: " + returned);
+        assertTrue(secondVersionTime.isEqual(returned.get(updatedVehicleRef)), "The latest version should be returned");
+        assertTrue(secondVersionTime.isEqual(returned.get(newVehicleRef)), "The new vehicle should be returned");
+    }
+
+    private SiriObjectStorageKey awaitCachedKey(String vehicleRef) {
+        return await().atMost(Duration.ofSeconds(10)).until(() -> vehicleActivities.cache.entrySet().stream()
+            .filter(entry -> vehicleRef.equals(entry.getValue().getMonitoredVehicleJourney().getVehicleRef().getValue()))
+            .map(Map.Entry::getKey)
+            .findFirst()
+            .orElse(null), Objects::nonNull);
     }
 
 }
