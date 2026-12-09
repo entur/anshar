@@ -39,10 +39,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import uk.org.siri.siri21.EstimatedVehicleJourney;
+import uk.org.siri.siri21.MessageRefStructure;
 import uk.org.siri.siri21.Siri;
 import uk.org.siri.siri21.VehicleActivityStructure;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 
 import static no.rutebanken.anshar.routes.HttpParameter.PARAM_DATASET_ID;
@@ -220,11 +223,34 @@ public class SiriLiteRoute extends RestRouteBuilder {
                             }
                         }
 
+                        // Served from the local cache, as /et is
                         Siri response;
                         if (lineRef != null) {
-                            response = vehicleActivities.createServiceDelivery(lineRef);
+                            // All vehicles on the line, regardless of dataset, requestor and maxSize
+                            List<VehicleActivityStructure> lineVehicles = new ArrayList<>(vehicleActivities
+                                .getCachedUpdates(null, null, null, lineRef, etClientName, null,
+                                    configuration.getTrackingPeriodMinutes())
+                                .updates());
+                            lineVehicles.sort(Comparator.comparing(VehicleActivityStructure::getRecordedAtTime,
+                                Comparator.nullsLast(Comparator.naturalOrder())));
+                            response = siriObjectFactory.createVMServiceDelivery(lineVehicles);
                         } else {
-                            response = vehicleActivities.createServiceDelivery(requestorId, datasetId, etClientName, excludedIdList, maxSize);
+                            final CachedUpdates<VehicleActivityStructure> cachedResult = vehicleActivities.getCachedUpdates(
+                                requestorId,
+                                datasetId == null || datasetId.isEmpty() ? null : datasetId,
+                                excludedIdList,
+                                null,
+                                etClientName,
+                                maxSize,
+                                configuration.getTrackingPeriodMinutes()
+                            );
+                            response = siriObjectFactory.createVMServiceDelivery(cachedResult.updates());
+                            response.getServiceDelivery().setMoreData(cachedResult.moreData());
+                            if (requestorId != null) {
+                                MessageRefStructure requestMessageRef = new MessageRefStructure();
+                                requestMessageRef.setValue(requestorId);
+                                response.getServiceDelivery().setRequestMessageRef(requestMessageRef);
+                            }
                         }
 
                         List<ValueAdapter> outboundAdapters = mappingAdapterPresets.getOutboundAdapters(
@@ -234,7 +260,8 @@ public class SiriLiteRoute extends RestRouteBuilder {
                         if ("test".equals(originalId)) {
                             outboundAdapters = null;
                         }
-                        response = SiriValueTransformer.transform(response, outboundAdapters, false, false);
+                        // The cache hands out shared objects - copy before transforming
+                        response = SiriValueTransformer.transform(response, outboundAdapters, true, false);
 
                         metrics.countOutgoingData(response, SubscriptionSetup.SubscriptionMode.LITE);
 
