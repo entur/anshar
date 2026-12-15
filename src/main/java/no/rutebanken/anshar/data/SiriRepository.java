@@ -473,7 +473,10 @@ abstract class SiriRepository<T> {
         final Set<SiriObjectStorageKey> claimed = claimChanges(request.requestorId(), selected, notMatching);
 
         final boolean fromMainMap = request.readTrackedFromMainMap() || !cacheEnabled;
-        return new CachedUpdates<>(getValues(claimed, fromMainMap), matching.size() > selected.size(), !fromMainMap);
+        final List<T> updates = fromMainMap ?
+            getValuesFromMainMapForRequestor(request.requestorId(), claimed) :
+            getValues(claimed, false);
+        return new CachedUpdates<>(updates, matching.size() > selected.size(), !fromMainMap);
     }
 
     /**
@@ -500,7 +503,29 @@ abstract class SiriRepository<T> {
             return new CachedUpdates<>(updates, snapshotKeys.size() > selected.size(), cacheEnabled);
         }
         // A version newer than the cached one may have been committed before tracking started
-        return new CachedUpdates<>(getValues(selected, true), snapshotKeys.size() > selected.size(), false);
+        return new CachedUpdates<>(getValuesFromMainMapForRequestor(request.requestorId(), selected),
+            snapshotKeys.size() > selected.size(), false);
+    }
+
+    /**
+     * Reads objects already taken from the requestor's change set. They are read after they are taken, so a change
+     * committed in between is not lost, which means a failed read must give them back to the requestor.
+     *
+     * @param keys keys no longer pending for the requestor
+     */
+    private List<T> getValuesFromMainMapForRequestor(String requestorId, Set<SiriObjectStorageKey> keys) {
+        try {
+            return getValues(keys, true);
+        } catch (RuntimeException e) {
+            try {
+                changesMap.executeOnKey(requestorId, new AppendChangesToSetEntryProcessor(new HashSet<>(keys)));
+            } catch (RuntimeException restoreFailure) {
+                e.addSuppressed(restoreFailure);
+                logger.warn("Failed to give {} changes back to requestor {} after a failed read - they are lost",
+                    keys.size(), requestorId, restoreFailure);
+            }
+            throw e;
+        }
     }
 
     /**

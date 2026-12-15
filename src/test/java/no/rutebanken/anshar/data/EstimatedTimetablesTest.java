@@ -15,6 +15,7 @@
 
 package no.rutebanken.anshar.data;
 
+import com.hazelcast.core.HazelcastException;
 import com.hazelcast.map.IMap;
 import no.rutebanken.anshar.integration.SpringBootBaseTest;
 import no.rutebanken.anshar.subscription.SiriDataType;
@@ -35,6 +36,7 @@ import uk.org.siri.siri21.StopPointRefStructure;
 import uk.org.siri.siri21.VehicleRef;
 
 import java.math.BigInteger;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -51,7 +53,13 @@ import static org.junit.Assert.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 
 public class EstimatedTimetablesTest extends SpringBootBaseTest {
@@ -304,6 +312,47 @@ public class EstimatedTimetablesTest extends SpringBootBaseTest {
         assertEquals(shared, result.shared());
         assertEquals(shared, result.updates().iterator().next() == cachedInstance,
             shared ? "Expected the cached instance" : "Expected a copy, not the cached instance");
+    }
+
+    /**
+     * The requestor's changes are claimed before they are read from the main map, so a failed read must give them back
+     */
+    @Test
+    public void testCachedUpdatesFailedMainMapReadKeepsChangesForTheRequestor() {
+        final String datasetId = "main-map-failure";
+        EstimatedVehicleJourney journey = createEstimatedVehicleJourney("main-map-failure-0", "4321", 0, 30, ZonedDateTime.now().plusHours(1), true);
+        journey.setMonitored(true);
+        estimatedTimetables.add(datasetId, journey);
+        final SiriObjectStorageKey key = LocalCacheTestSupport.awaitCachedKey(estimatedTimetables,
+            cached -> "main-map-failure-0".equals(cached.getLineRef().getValue()));
+
+        // First request: the snapshot is kept for the next request
+        final String requestorId = UUID.randomUUID().toString();
+        assertMainMapReadFails(() -> estimatedTimetables.getCachedUpdates(requestorId, datasetId, null, null, null, true));
+        assertEquals(1, estimatedTimetables.getCachedUpdates(requestorId, datasetId, null, null, null, true).updates().size(),
+            "The snapshot of the failed first request should be returned by the next request");
+
+        // Later request: the claimed change is kept for the next request
+        journey.setRecordedAtTime(ZonedDateTime.now());
+        journey.getEstimatedCalls().getEstimatedCalls().forEach(call -> call.setExpectedDepartureTime(ZonedDateTime.now().plusHours(2)));
+        estimatedTimetables.add(datasetId, journey);
+        LocalCacheTestSupport.commitChanges(estimatedTimetables);
+        await().atMost(Duration.ofSeconds(10)).until(() -> changesMap.get(requestorId), changes -> changes != null && changes.contains(key));
+        assertMainMapReadFails(() -> estimatedTimetables.getCachedUpdates(requestorId, datasetId, null, null, null, true));
+        assertEquals(1, estimatedTimetables.getCachedUpdates(requestorId, datasetId, null, null, null, true).updates().size(),
+            "The change claimed by the failed request should be returned by the next request");
+    }
+
+    private void assertMainMapReadFails(Runnable request) {
+        @SuppressWarnings("unchecked")
+        final IMap<SiriObjectStorageKey, EstimatedVehicleJourney> failingMap = mock(IMap.class, delegatesTo(timetableDeliveries));
+        doThrow(new HazelcastException("Simulated failure")).when(failingMap).getAll(any());
+        ReflectionTestUtils.setField(estimatedTimetables, "timetableDeliveries", failingMap);
+        try {
+            assertThrows(HazelcastException.class, request::run);
+        } finally {
+            ReflectionTestUtils.setField(estimatedTimetables, "timetableDeliveries", timetableDeliveries);
+        }
     }
 
     @Test
