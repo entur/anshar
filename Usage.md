@@ -48,7 +48,7 @@ podman run -p 8012:8012 --rm \
 - Supports SIRI 2.0 ServiceRequests
 - HTTP POST https://api.entur.io/realtime/v1/services
 - Vendor-specific data can be obtained by specifying datasetId in url (e.g. http://api.entur.io/realtime/v1/services/RUT)
-- *NOTE:* For periodic requests (currently within 5 minutes), RequestorRef may be reused to only get "changes since last request" - see requestorId below.
+- *NOTE:* For periodic requests, RequestorRef may be reused to only get "changes since last request" - see requestorId below for how often requests must be made.
 
 # SIRI common
 - To obtain the original ID a query-parameter can be added to the service/subscribe-url - i.e. `?useOriginalId=true`
@@ -75,15 +75,18 @@ podman run -p 8012:8012 --rm \
 ### requestorId
 - E.g. _requestorId=f5907670-9777-11e6-ae22-56b6b649961_
 - Value needs to be unique for as long as only updated data are needed, a generated UUID is a good choice
-- First request creates a short lived session (timeout after e.g. 5 minutes)
+- First request creates a short lived session, which times out when no requests are made for 2 minutes
 - Subsequent requests returns only changes since last request with the same requestorId
+- When the session has timed out, the next request returns all data again
 
 ### useOriginalId
 - E.g. _useOriginalId=true_
 - Instructs Anshar to return datasets with the original, unaltered IDs.
 
 ### maxSize
-- E.g. _maxSize=100_ (default is 1500)
-- Limits the number of elements in the returned result. _requestorId_ will be used to track changes since last request and is provided in result. An id will be created and returned if not provided.
+- E.g. _maxSize=100_
+- Default is 1000 for VM, SX and FM, and no limit when _datasetId_ is set
+- ET has no default limit, and _maxSize_ is only supported for HTTP GET
+- Limits the number of elements in the returned result. Include a _requestorId_ to get the remaining elements in the next request.
 - If more data exists, the attribute _MoreData_ will be set to _true_ 
  
