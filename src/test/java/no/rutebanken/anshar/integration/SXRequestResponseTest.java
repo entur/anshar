@@ -16,6 +16,8 @@
 package no.rutebanken.anshar.integration;
 
 import io.restassured.http.ContentType;
+import io.restassured.path.xml.XmlPath;
+import no.rutebanken.anshar.data.SiriObjectStorageKey;
 import no.rutebanken.anshar.data.Situations;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
 import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
@@ -24,6 +26,7 @@ import org.entur.siri21.util.SiriXml;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import uk.org.siri.siri21.DefaultedTextStructure;
 import uk.org.siri.siri21.HalfOpenTimestampOutputRangeStructure;
 import uk.org.siri.siri21.PtSituationElement;
 import uk.org.siri.siri21.ServiceDelivery;
@@ -33,9 +36,18 @@ import uk.org.siri.siri21.SituationNumber;
 
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Predicate;
 
 import static io.restassured.RestAssured.given;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.awaitCached;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.awaitCachedKey;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.commitChanges;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.getCached;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.setCached;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,6 +137,73 @@ public class SXRequestResponseTest extends BaseHttpTest {
         // Same object, not replaced by an update in the meantime
         assertSame(cached, getCachedSituation());
         assertEquals(before, toXml(cached), "The request changed the cached situation");
+    }
+
+    /**
+     * The local cache is updated asynchronously, and may not yet have the version that made a situation pending for a
+     * requestor. That version must be returned anyway, as the situation is no longer pending afterwards.
+     */
+    @Test
+    public void testLiteSXCacheRequestForRequestorDoesNotLoseChangesWhenCacheIsBehind() {
+        repo.clearAll();
+        final String path = "anshar/rest/sx-cache?requestorId=lagging-cache-" + UUID.randomUUID();
+        final String updatedNumber = "TTT:SituationNumber:lagging-updated";
+        final String newNumber = "TTT:SituationNumber:lagging-new";
+
+        repo.add(dataSource, createVersionedSituation(updatedNumber, "version-1"));
+        final SiriObjectStorageKey updatedKey = awaitCachedKey(repo, isSituation(updatedNumber));
+        final PtSituationElement firstVersion = getCached(repo, updatedKey);
+
+        // First request starts tracking
+        getSummariesBySituation(path);
+
+        // An update and a new situation, both in the cache before it is set back
+        repo.add(dataSource, createVersionedSituation(updatedNumber, "version-2"));
+        repo.add(dataSource, createVersionedSituation(newNumber, "version-2"));
+        final SiriObjectStorageKey newKey = awaitCachedKey(repo, isSituation(newNumber));
+        awaitCached(repo, updatedKey, situation -> "version-2".equals(situation.getSummaries().get(0).getValue()));
+        commitChanges(repo);
+
+        // The cache is behind: the old version of one situation, and no new situation yet
+        setCached(repo, updatedKey, firstVersion);
+        setCached(repo, newKey, null);
+
+        final Map<String, String> returned = getSummariesBySituation(path);
+        assertEquals("version-2", returned.get(updatedNumber), "The latest version should be returned: " + returned);
+        assertEquals("version-2", returned.get(newNumber), "The new situation should be returned: " + returned);
+    }
+
+    private PtSituationElement createVersionedSituation(String number, String version) {
+        PtSituationElement situation = createPtSituationElement(participantRef, number, ZonedDateTime.now().minusHours(1), ZonedDateTime.now().plusHours(1));
+        DefaultedTextStructure summary = new DefaultedTextStructure();
+        summary.setValue(version);
+        situation.getSummaries().add(summary);
+        return situation;
+    }
+
+    private static Predicate<PtSituationElement> isSituation(String number) {
+        return situation -> number.equals(situation.getSituationNumber().getValue());
+    }
+
+    /**
+     * @return Summary of each returned situation, by SituationNumber
+     */
+    private static Map<String, String> getSummariesBySituation(String path) {
+        final XmlPath response = given()
+                .when()
+                    .get(path)
+                .then()
+                    .statusCode(200)
+                .extract()
+                    .xmlPath();
+        final String situations = "Siri.ServiceDelivery.SituationExchangeDelivery.Situations.PtSituationElement";
+        final Map<String, String> result = new HashMap<>();
+        final int count = response.getList(situations + ".SituationNumber", String.class).size();
+        for (int i = 0; i < count; i++) {
+            result.put(response.getString(situations + "[" + i + "].SituationNumber"),
+                response.getString(situations + "[" + i + "].Summary"));
+        }
+        return result;
     }
 
     private PtSituationElement getCachedSituation() {

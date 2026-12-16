@@ -22,5 +22,7 @@ import java.util.Collection;
  *
  * @param updates  the returned objects, at most maxSize
  * @param moreData true if more matching objects were held back because of maxSize
+ * @param shared   true if the objects are the instances held in the local cache, which must be copied before they are
+ *                 changed. False if they were read from Hazelcast, and are copies already.
  */
-public record CachedUpdates<T>(Collection<T> updates, boolean moreData) {}
+public record CachedUpdates<T>(Collection<T> updates, boolean moreData, boolean shared) {}

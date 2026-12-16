@@ -16,7 +16,9 @@
 package no.rutebanken.anshar.integration;
 
 import io.restassured.http.ContentType;
+import io.restassured.path.xml.XmlPath;
 import no.rutebanken.anshar.data.EstimatedTimetables;
+import no.rutebanken.anshar.data.SiriObjectStorageKey;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
 import no.rutebanken.anshar.routes.siri.transformer.impl.OutboundIdAdapter;
 import no.rutebanken.anshar.subscription.SiriDataType;
@@ -41,9 +43,19 @@ import uk.org.siri.siri21.VehicleRef;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Predicate;
 
 import static io.restassured.RestAssured.given;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.awaitCached;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.awaitCachedKey;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.commitChanges;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.getCached;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.setCached;
 import static no.rutebanken.anshar.helpers.SleepUtil.sleep;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
@@ -58,6 +70,8 @@ public class ETRequestResponseTest extends BaseHttpTest {
     private static final String lineRef = "TEST:Line:1";
     private static final String datedVehicleRef = "TEST:ServiceJourney:1";
     private static final String CACHED_DATED_VEHICLE_REF = "TEST:ServiceJourney:cached";
+    private static final String LAGGING_UPDATED_REF = "TEST:ServiceJourney:lagging-updated";
+    private static final String LAGGING_NEW_REF = "TEST:ServiceJourney:lagging-new";
     private static final int callCount = 5;
 
     @Autowired
@@ -163,9 +177,14 @@ public class ETRequestResponseTest extends BaseHttpTest {
 
     /**
      * The local cache hands out the same objects to every request, so building one response must not change them.
+     * A requestor gets copies read from Hazelcast, which are not copied again before they are changed.
+     * <p>
+     * The requestorId case never touches the cached objects, so it only shows that changing the copies does not reach
+     * the cache. Whether shared objects are copied is tested in {@code EstimatedTimetablesTest}, with
+     * {@link no.rutebanken.anshar.data.CachedUpdates#shared()}.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"anshar/rest/et", "anshar/rest/et-monitored-cache"})
+    @ValueSource(strings = {"anshar/rest/et", "anshar/rest/et-monitored-cache", "anshar/rest/et?requestorId="})
     public void testLiteETRequestDoesNotChangeCachedData(String path) throws Exception {
         repo.clearAll();
 
@@ -187,9 +206,11 @@ public class ETRequestResponseTest extends BaseHttpTest {
         assertTrue(before.contains("original-line$" + lineRef), "Cached data should have combined ids: " + before);
 
         for (int i = 0; i < 2; i++) {
+            // A new requestor each time, so the journey is returned again
+            final String requestPath = path.endsWith("requestorId=") ? path + UUID.randomUUID() : path;
             given()
                     .when()
-                        .get(path)
+                        .get(requestPath)
                     .then()
                         .statusCode(200)
                     .rootPath("Siri.ServiceDelivery.EstimatedTimetableDelivery.EstimatedJourneyVersionFrame.EstimatedVehicleJourney" +
@@ -202,6 +223,110 @@ public class ETRequestResponseTest extends BaseHttpTest {
         // Same object, not replaced by an update in the meantime
         assertSame(cached, getCachedJourney());
         assertEquals(before, toXml(cached), "The request changed the cached journey");
+    }
+
+    /**
+     * A blank requestorId is the same as none, so every request gets the current data instead of what has changed
+     * since another client's request
+     */
+    @Test
+    public void testLiteETRequestWithBlankRequestorIdIsNotTracked() {
+        repo.clearAll();
+        repo.add(dataSource, createVersionedJourney(LAGGING_UPDATED_REF, "version-1"));
+        awaitCachedKey(repo, isJourney(LAGGING_UPDATED_REF));
+        // Committed now, so a tracked requestor would not get the journey as a change on its second request
+        commitChanges(repo);
+
+        for (int i = 0; i < 2; i++) {
+            final Map<String, String> returned = getVehicleRefsByJourney("anshar/rest/et?requestorId=");
+            assertEquals("version-1", returned.get(LAGGING_UPDATED_REF), "Request " + i + " should return the journey: " + returned);
+        }
+    }
+
+    /**
+     * The local cache is updated asynchronously, and may not yet have the version that made a journey pending for a
+     * requestor. That version must be returned anyway, as the journey is no longer pending afterwards.
+     */
+    @Test
+    public void testLiteETRequestForRequestorDoesNotLoseChangesWhenCacheIsBehind() {
+        repo.clearAll();
+        final String path = "anshar/rest/et?requestorId=lagging-cache-" + UUID.randomUUID();
+
+        repo.add(dataSource, createVersionedJourney(LAGGING_UPDATED_REF, "version-1"));
+        final SiriObjectStorageKey updatedKey = awaitCachedKey(repo, isJourney(LAGGING_UPDATED_REF));
+        final EstimatedVehicleJourney firstVersion = getCached(repo, updatedKey);
+
+        // First request starts tracking
+        getVehicleRefsByJourney(path);
+
+        // An update and a new journey, both in the cache before it is set back
+        repo.add(dataSource, createVersionedJourney(LAGGING_UPDATED_REF, "version-2"));
+        repo.add(dataSource, createVersionedJourney(LAGGING_NEW_REF, "version-2"));
+        final SiriObjectStorageKey newKey = awaitCachedKey(repo, isJourney(LAGGING_NEW_REF));
+        awaitCached(repo, updatedKey, journey -> "version-2".equals(journey.getVehicleRef().getValue()));
+        commitChanges(repo);
+
+        // The cache is behind: the old version of one journey, and no new journey yet
+        setCached(repo, updatedKey, firstVersion);
+        setCached(repo, newKey, null);
+
+        final Map<String, String> returned = getVehicleRefsByJourney(path);
+        assertEquals("version-2", returned.get(LAGGING_UPDATED_REF), "The latest version should be returned: " + returned);
+        assertEquals("version-2", returned.get(LAGGING_NEW_REF), "The new journey should be returned: " + returned);
+    }
+
+    /**
+     * A version committed before a requestor's first request is not tracked for it, so the first response must have
+     * it even if the local cache does not yet
+     */
+    @Test
+    public void testLiteETFirstRequestForRequestorIsNotBehindCache() {
+        repo.clearAll();
+
+        repo.add(dataSource, createVersionedJourney(LAGGING_UPDATED_REF, "version-1"));
+        final SiriObjectStorageKey key = awaitCachedKey(repo, isJourney(LAGGING_UPDATED_REF));
+        final EstimatedVehicleJourney firstVersion = getCached(repo, key);
+
+        repo.add(dataSource, createVersionedJourney(LAGGING_UPDATED_REF, "version-2"));
+        awaitCached(repo, key, journey -> "version-2".equals(journey.getVehicleRef().getValue()));
+
+        // The cache is behind
+        setCached(repo, key, firstVersion);
+
+        final Map<String, String> returned = getVehicleRefsByJourney("anshar/rest/et?requestorId=lagging-cache-" + UUID.randomUUID());
+        assertEquals("version-2", returned.get(LAGGING_UPDATED_REF), "The latest version should be returned: " + returned);
+    }
+
+    private EstimatedVehicleJourney createVersionedJourney(String datedVehicleJourneyRef, String version) {
+        EstimatedVehicleJourney journey = createEstimatedVehicleJourney(version, 0, callCount, ZonedDateTime.now().plusMinutes(30), Boolean.TRUE);
+        journey.getFramedVehicleJourneyRef().setDatedVehicleJourneyRef(datedVehicleJourneyRef);
+        return journey;
+    }
+
+    private static Predicate<EstimatedVehicleJourney> isJourney(String datedVehicleJourneyRef) {
+        return journey -> datedVehicleJourneyRef.equals(journey.getFramedVehicleJourneyRef().getDatedVehicleJourneyRef());
+    }
+
+    /**
+     * @return VehicleRef of each returned journey, by DatedVehicleJourneyRef
+     */
+    private static Map<String, String> getVehicleRefsByJourney(String path) {
+        final XmlPath response = given()
+                .when()
+                    .get(path)
+                .then()
+                    .statusCode(200)
+                .extract()
+                    .xmlPath();
+        final String journeys = "Siri.ServiceDelivery.EstimatedTimetableDelivery.EstimatedJourneyVersionFrame.EstimatedVehicleJourney";
+        final List<String> journeyRefs = response.getList(journeys + ".FramedVehicleJourneyRef.DatedVehicleJourneyRef", String.class);
+        final List<String> vehicleRefs = response.getList(journeys + ".VehicleRef", String.class);
+        assertEquals(journeyRefs.size(), vehicleRefs.size(), "Every journey should have a VehicleRef");
+        final Map<String, String> result = new HashMap<>();
+        for (int i = 0; i < journeyRefs.size(); i++) {
+            result.put(journeyRefs.get(i), vehicleRefs.get(i));
+        }
+        return result;
     }
 
     private EstimatedVehicleJourney getCachedJourney() {
