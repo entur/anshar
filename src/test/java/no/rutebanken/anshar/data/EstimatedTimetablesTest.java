@@ -17,6 +17,7 @@ package no.rutebanken.anshar.data;
 
 import com.hazelcast.core.HazelcastException;
 import com.hazelcast.map.IMap;
+import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.integration.SpringBootBaseTest;
 import no.rutebanken.anshar.subscription.SiriDataType;
 import org.junit.jupiter.api.BeforeEach;
@@ -86,9 +87,22 @@ public class EstimatedTimetablesTest extends SpringBootBaseTest {
     @Qualifier("getLastEtUpdateRequest")
     private IMap<String, Instant> lastUpdateRequested;
 
+    @Autowired
+    private AnsharConfiguration configuration;
+
     @BeforeEach
     public void init() {
         estimatedTimetables.clearAll();
+    }
+
+    @Test
+    public void testCachedRequestUsesConfiguredTrackingPeriod() {
+        String requestorId = "tracking-period-" + UUID.randomUUID();
+
+        estimatedTimetables.getCachedUpdates(requestorId, "test", null, null, null);
+
+        assertEquals(Duration.ofMinutes(configuration.getTrackingPeriodMinutes()).toMillis(),
+            changesMap.getEntryView(requestorId).getTtl());
     }
 
     @Test

@@ -17,7 +17,6 @@ package no.rutebanken.anshar.data;
 
 import com.hazelcast.map.IMap;
 import jakarta.annotation.PostConstruct;
-import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.data.util.TimingTracer;
 import no.rutebanken.anshar.metrics.SiriContent;
 import no.rutebanken.anshar.routes.siri.helpers.ExtensionsRemover;
@@ -75,9 +74,6 @@ public class VehicleActivities extends SiriRepository<VehicleActivityStructure> 
 
     @Autowired
     private SiriObjectFactory siriObjectFactory;
-
-    @Autowired
-    private AnsharConfiguration configuration;
 
     @Value("${anshar.vehicle-activities.remove-extensions:false}")
     private boolean REMOVE_EXTENSIONS;
@@ -213,7 +209,6 @@ public class VehicleActivities extends SiriRepository<VehicleActivityStructure> 
 
         if (requestorId == null) {
             requestorId = UUID.randomUUID().toString();
-            trackingPeriodMinutes = configuration.getAdHocTrackingPeriodMinutes();
             isAdHocRequest = true;
         }
 

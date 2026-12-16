@@ -18,7 +18,6 @@ package no.rutebanken.anshar.data;
 import com.hazelcast.map.IMap;
 import com.hazelcast.query.Predicates;
 import jakarta.annotation.PostConstruct;
-import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.data.util.TimingTracer;
 import no.rutebanken.anshar.metrics.SiriContent;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
@@ -92,9 +91,6 @@ public class EstimatedTimetables extends SiriRepository<EstimatedVehicleJourney>
     @Autowired
     @Qualifier("getLastEtUpdateRequest")
     private IMap<String, Instant> lastUpdateRequested;
-
-    @Autowired
-    private AnsharConfiguration configuration;
 
     @Autowired
     private SiriObjectFactory siriObjectFactory;
@@ -236,7 +232,6 @@ public class EstimatedTimetables extends SiriRepository<EstimatedVehicleJourney>
 
         if (requestorId == null) {
             requestorId = UUID.randomUUID().toString();
-            trackingPeriodMinutes = configuration.getAdHocTrackingPeriodMinutes();
             isAdHocRequest = true;
         }
 
