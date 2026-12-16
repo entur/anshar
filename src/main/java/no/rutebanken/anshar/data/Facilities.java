@@ -17,7 +17,6 @@ package no.rutebanken.anshar.data;
 
 import com.hazelcast.map.IMap;
 import jakarta.annotation.PostConstruct;
-import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.data.util.TimingTracer;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
 import no.rutebanken.anshar.subscription.SiriDataType;
@@ -68,9 +67,6 @@ public class Facilities extends SiriRepository<FacilityConditionStructure> {
 
     @Autowired
     private SiriObjectFactory siriObjectFactory;
-
-    @Autowired
-    private AnsharConfiguration configuration;
 
     protected Facilities() {
         super(SiriDataType.FACILITY_MONITORING);

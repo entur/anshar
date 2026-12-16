@@ -27,6 +27,7 @@ import com.hazelcast.query.Predicate;
 import com.hazelcast.query.Predicates;
 import jakarta.annotation.PreDestroy;
 import jakarta.xml.bind.DatatypeConverter;
+import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.metrics.PrometheusMetricsService;
 import no.rutebanken.anshar.routes.siri.transformer.ApplicationContextHolder;
 import no.rutebanken.anshar.subscription.SiriDataType;
@@ -134,6 +135,9 @@ abstract class SiriRepository<T> {
 
     @Autowired
     protected RequestorRefRepository requestorRefRepository;
+
+    @Autowired
+    protected AnsharConfiguration configuration;
 
     Map<SiriObjectStorageKey, T> cache = Maps.newConcurrentMap();
 
@@ -381,10 +385,6 @@ abstract class SiriRepository<T> {
     ) {
         return getAllCachedUpdates(requestorId, datasetId, null, clientTrackingName, null);
     }
-    /**
-     * How long changes are tracked for requestors of cached data
-     */
-    private static final int CACHED_UPDATES_TRACKING_MINUTES = 2;
 
     public Collection<T> getAllCachedUpdates(
             String requestorId, String datasetId, String lineRef, String clientTrackingName, Integer maxSize
@@ -416,7 +416,7 @@ abstract class SiriRepository<T> {
             boolean readTrackedFromMainMap
     ) {
         return getCachedUpdates(new CachedUpdatesRequest(requestorId, datasetId, null, lineRef, clientTrackingName,
-            maxSize, CACHED_UPDATES_TRACKING_MINUTES, readTrackedFromMainMap));
+            maxSize, readTrackedFromMainMap));
     }
 
     /**
@@ -448,7 +448,7 @@ abstract class SiriRepository<T> {
             }
             return getFirstRequestSnapshot(request, limit);
         } finally {
-            refreshTracking(requestorId, request.trackingPeriodMinutes(), TimeUnit.MINUTES);
+            refreshTracking(requestorId, configuration.getTrackingPeriodMinutes(), TimeUnit.MINUTES);
         }
     }
 
@@ -483,7 +483,7 @@ abstract class SiriRepository<T> {
      * First request from this requestor - starts tracking changes, and returns current data
      */
     private CachedUpdates<T> getFirstRequestSnapshot(CachedUpdatesRequest request, int limit) {
-        startTracking(request.requestorId(), request.trackingPeriodMinutes(), TimeUnit.MINUTES);
+        startTracking(request.requestorId(), configuration.getTrackingPeriodMinutes(), TimeUnit.MINUTES);
 
         final List<Map.Entry<SiriObjectStorageKey, T>> snapshot = getCachedSnapshot(request);
         final List<T> updates = new ArrayList<>();

@@ -75,9 +75,6 @@ public class AnsharConfiguration {
     @Value("${anshar.outbound.polling.tracking.period.minutes:30}")
     private int trackingPeriodMinutes;
 
-    @Value("${anshar.outbound.adhoc.tracking.period.minutes:3}")
-    private int adHocTrackingPeriodMinutes;
-
     @Value("${anshar.siri.default.producerRef:ENT}")
     private String producerRef;
 
@@ -199,10 +196,6 @@ public class AnsharConfiguration {
 
     public int getTrackingPeriodMinutes() {
         return trackingPeriodMinutes;
-    }
-
-    public int getAdHocTrackingPeriodMinutes() {
-        return adHocTrackingPeriodMinutes;
     }
 
     public String getProducerRef() {

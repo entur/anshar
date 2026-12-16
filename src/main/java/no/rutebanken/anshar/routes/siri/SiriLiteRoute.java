@@ -233,7 +233,7 @@ public class SiriLiteRoute extends RestRouteBuilder {
                             // All vehicles on the line, regardless of dataset, requestor and maxSize
                             final CachedUpdates<VehicleActivityStructure> lineResult = vehicleActivities
                                 .getCachedUpdates(new CachedUpdatesRequest(null, null, null, lineRef, etClientName,
-                                    null, configuration.getTrackingPeriodMinutes(), false));
+                                    null, false));
                             shared = lineResult.shared();
                             List<VehicleActivityStructure> lineVehicles = new ArrayList<>(lineResult.updates());
                             lineVehicles.sort(Comparator.comparing(VehicleActivityStructure::getRecordedAtTime,
@@ -250,7 +250,6 @@ public class SiriLiteRoute extends RestRouteBuilder {
                                     null,
                                     etClientName,
                                     maxSize,
-                                    configuration.getTrackingPeriodMinutes(),
                                     true
                                 ));
                             shared = cachedResult.shared();

@@ -27,7 +27,6 @@ import java.util.List;
  * @param lineRef                only objects on this line, if set
  * @param clientTrackingName     the client's name, for requestor stats
  * @param maxSize                the most objects to return, null for no limit
- * @param trackingPeriodMinutes  how long changes are tracked for the requestor
  * @param readTrackedFromMainMap read the objects returned to a requestor from the main map. The local cache is
  *                               updated asynchronously, so it may not yet have the version that made a key pending,
  *                               and that version would be lost when the key is claimed.
@@ -39,6 +38,5 @@ public record CachedUpdatesRequest(
     String lineRef,
     String clientTrackingName,
     Integer maxSize,
-    int trackingPeriodMinutes,
     boolean readTrackedFromMainMap
 ) {}

@@ -469,7 +469,7 @@ public class VehicleActivitiesTest extends SpringBootBaseTest {
         final String updatedVehicleRef = "lagging-updated";
         final String newVehicleRef = "lagging-new";
         final CachedUpdatesRequest request = new CachedUpdatesRequest("lagging-cache-" + UUID.randomUUID(),
-            null, null, null, null, null, 10, true);
+            null, null, null, null, null, true);
 
         final ZonedDateTime firstVersionTime = ZonedDateTime.now();
         vehicleActivities.add(datasetId, createVehicleActivityStructure(firstVersionTime, updatedVehicleRef));
