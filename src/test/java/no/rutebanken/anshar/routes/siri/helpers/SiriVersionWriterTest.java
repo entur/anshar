@@ -174,6 +174,31 @@ class SiriVersionWriterTest {
     }
 
     @Test
+    void anyTypeContentThatIsNotDom() throws Exception {
+        // With an xsi:type 2.0 knows, the 2.0 unmarshaller reads a value or a bean, not DOM
+        ActionDataStructure data = new ActionDataStructure();
+        data.setName("name");
+        DefaultedTextStructure text = new DefaultedTextStructure();
+        text.setValue("text");
+        text.setLang("NO");
+        LineRef line = new LineRef();
+        line.setValue("TST:Line:1");
+        VehicleOrientationRelativeToQuay only21 = new VehicleOrientationRelativeToQuay();   // a type 2.0 does not have
+        only21.setValue("north");
+        data.getValues().addAll(List.of("a string", 42, text, line, only21));
+        PublishToWebAction action = new PublishToWebAction();
+        action.getActionDatas().add(data);
+        ActionsStructure actions = new ActionsStructure();
+        actions.getPublishToWebActions().add(action);
+        actions.setExtensions("extension text");
+        ContextStructure context = new ContextStructure();
+        context.setActions(actions);
+        Siri siri = sxDelivery(situation());
+        siri.getServiceDelivery().getSituationExchangeDeliveries().get(0).setPtSituationContext(context);
+        assertSameAsReference(siri);
+    }
+
+    @Test
     void elementsOnlyIn21AreDropped() throws Exception {
         EstimatedVehicleJourney journey = journey("TST:ServiceJourney:1", VehicleModesEnumeration.BUS);
         VehicleOccupancyStructure occupancy = new VehicleOccupancyStructure();

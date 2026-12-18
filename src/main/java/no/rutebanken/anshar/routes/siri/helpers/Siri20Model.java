@@ -158,6 +158,7 @@ final class Siri20Model {
     private final Map<List<RuntimeClassInfo>, ClassRule> rules = new HashMap<>();
     private final Deque<Runnable> pending = new ArrayDeque<>();
     private final Map<QName, ClassRule> xsiTypes = new HashMap<>();
+    private final Set<QName> builtinTypes20 = new HashSet<>();
     private final Set<Difference> differences = new LinkedHashSet<>();
     private final ClassRule rootRule;
     private final Map<String, String> rootNamespaces;
@@ -172,6 +173,15 @@ final class Siri20Model {
         index(types20, subclasses20, null);
         index(types21, subclasses21, namedTypes21);
         rootRule = rule(classInfo(types20, uk.org.siri.siri20.Siri.class), classInfo(types21, uk.org.siri.siri21.Siri.class));
+        // xs:anyType content may name any 2.0 type
+        for (RuntimeClassInfo c20 : types20.beans().values()) {
+            if (c20.getTypeName() != null) {
+                pending.add(() -> xsiTypes.computeIfAbsent(c20.getTypeName(), name -> rule(c20, namedTypes21.get(name))));
+            }
+        }
+        for (RuntimeBuiltinLeafInfo builtin : types20.builtins().values()) {
+            builtinTypes20.addAll(Arrays.asList(builtin.getTypeNames()));
+        }
         while (!pending.isEmpty()) {
             pending.poll().run();
         }
@@ -192,6 +202,14 @@ final class Siri20Model {
     /** The 2.0 class an {@code xsi:type} names, or {@code null} if 2.0 has no such type */
     ClassRule ruleForXsiType(QName typeName) {
         return xsiTypes.get(typeName);
+    }
+
+    /**
+     * Whether an {@code xsi:type} names a 2.0 built-in leaf type ({@code xs:string}, {@code xs:int}, …). Both versions
+     * use the same built-in types, so such a value reads and prints back to the same text.
+     */
+    boolean isBuiltinType(QName typeName) {
+        return builtinTypes20.contains(typeName);
     }
 
     /**

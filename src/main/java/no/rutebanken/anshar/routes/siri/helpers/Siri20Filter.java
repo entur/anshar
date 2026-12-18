@@ -213,7 +213,7 @@ final class Siri20Filter implements ContentHandler {
         if (element.leaf() != null) {
             startLeaf(element.leaf(), uri, localName, qName);
         } else if (element.target() == Siri20Model.ANY) {
-            passThroughAnyType(uri, localName, qName, atts);
+            startAnyType(parent, uri, localName, qName, atts);
         } else {
             startClass(parent, element.target(), uri, localName, qName, atts);
         }
@@ -329,6 +329,34 @@ final class Siri20Filter implements ContentHandler {
             }
         }
         emitStart(uri, localName, qName, sortedByName(atts));
+    }
+
+    /**
+     * An {@code xs:anyType} element: the 2.0 unmarshaller reads it as the 2.0 class or built-in type its
+     * {@code xsi:type} names, and as DOM otherwise
+     */
+    private void startAnyType(Frame parent, String uri, String localName, String qName, Attributes atts) throws SAXException {
+        int xsiType = atts.getIndex(XSI, "type");
+        QName type = xsiType < 0 ? null : resolve(atts.getValue(xsiType));
+        if (type != null && MODEL.ruleForXsiType(type) != null) {
+            startClass(parent, Siri20Model.ANY, uri, localName, qName, atts);
+        } else if (type != null && MODEL.isBuiltinType(type)) {
+            startBuiltinLeaf(uri, localName, qName, atts, xsiType);
+        } else {
+            passThroughAnyType(uri, localName, qName, atts);
+        }
+    }
+
+    /** A built-in value in {@code xs:anyType} content: written with its {@code xsi:type}, the text unchanged */
+    private void startBuiltinLeaf(String uri, String localName, String qName, Attributes atts, int xsiType) throws SAXException {
+        Frame frame = push();
+        emitMappings(pendingMappings, false, false);
+        declareXsi(atts.getQName(xsiType));
+        frame.mappings.addAll(pendingMappings);
+        pendingMappings.clear();
+        AttributesImpl attributes = new AttributesImpl();
+        attributes.addAttribute(XSI, "type", atts.getQName(xsiType), atts.getType(xsiType), atts.getValue(xsiType));
+        emitStart(uri, localName, qName, attributes);
     }
 
     /**
