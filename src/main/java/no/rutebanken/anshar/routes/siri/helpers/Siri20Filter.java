@@ -146,7 +146,13 @@ final class Siri20Filter implements ContentHandler {
         }
     }
 
-    private record Text(char[] chars) implements Event {
+    private static final class Text implements Event {
+        private final char[] chars;
+
+        Text(char[] chars) {
+            this.chars = chars;
+        }
+
         public void send(ContentHandler target) throws SAXException {
             target.characters(chars, 0, chars.length);
         }
@@ -252,7 +258,7 @@ final class Siri20Filter implements ContentHandler {
         Frame frame = frames[--depth];
         String value = frame.text == null ? null : convert(frame.text, text.toString());
         if (frame.rule == null && frame.text != null) {
-            if (value != null && value != Rewrite.NOT_READ) {
+            if (value != null && !Rewrite.NOT_READ.equals(value)) {
                 emitLeafStart(frame.mappings, frame.uri, frame.localName, frame.qName, frame.attributes);
                 emitText(value);
                 emitEnd(uri, localName, qName);
@@ -260,7 +266,7 @@ final class Siri20Filter implements ContentHandler {
                 frames[depth - 1].recording.children.getLast().unsets = true;
             }
         } else {
-            if (value != null && value != Rewrite.NOT_READ) {
+            if (value != null && !Rewrite.NOT_READ.equals(value)) {
                 emitText(value);
             }
             if (frame.recording != null) {
@@ -682,7 +688,7 @@ final class Siri20Filter implements ContentHandler {
             } else if (rule.attributes().contains(name)) {
                 Rewrite rewrite = rule.attributeRewrites().get(name);
                 value = rewrite == null ? value : rewrite.apply(value);
-                value = value == Rewrite.NOT_READ ? null : value;
+                value = Rewrite.NOT_READ.equals(value) ? null : value;
             } else if (!rule.wildcard() && !(XSI.equals(name.getNamespaceURI()) && "type".equals(name.getLocalPart()))) {
                 value = null;
             }

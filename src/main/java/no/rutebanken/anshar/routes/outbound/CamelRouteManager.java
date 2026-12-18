@@ -78,6 +78,10 @@ public class CamelRouteManager {
 
     private static final String MDC_BREADCRUMB_ID = "camel.breadcrumbId";
 
+    public CamelRouteManager(AnsharConfiguration configuration) {
+        this.configuration = configuration;
+    }
+
     @Autowired
     private SiriHelper siriHelper;
 
@@ -96,8 +100,7 @@ public class CamelRouteManager {
     @Value("${anshar.default.max.queue.size.per.outbound.subscription:1000}")
     private int maximumQueueSizePerOutboundSubscription;
 
-    @Autowired
-    private AnsharConfiguration configuration;
+    private final AnsharConfiguration configuration;
 
     @Value("${anshar.outbound.timeout.socket:15000}")
     private int requestTimeoutMillis;

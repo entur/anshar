@@ -115,11 +115,11 @@ final class Siri20Model {
     /** Turns the text the 2.1 marshaller wrote into the text the 2.0 marshaller writes after the 2.0 unmarshaller read it */
     interface Rewrite {
         /**
-         * What {@link #apply} returns, compared by identity, when the 2.0 unmarshaller cannot read the text: it reports
-         * the error and leaves the property as it was, so an earlier occurrence of a single element stays
+         * What {@link #apply} returns when the 2.0 unmarshaller cannot read the text: it reports the error and leaves
+         * the property as it was, so an earlier occurrence of a single element stays. XML text cannot contain U+0000,
+         * so no text read from a document equals it
          */
-        @SuppressWarnings("StringOperationCanBeSimplified")
-        String NOT_READ = new String("not read");
+        String NOT_READ = "\u0000not read";
 
         /**
          * @return the 2.0 text; {@code null} if the 2.0 unmarshaller reads no value, which unsets the property; or
@@ -519,7 +519,7 @@ final class Siri20Model {
             StringBuilder printed = new StringBuilder();
             for (String token : text21.split("[ \t\r\n]+")) {
                 String item = token.isEmpty() ? null : item(token);
-                if (item != null && item != NOT_READ) {
+                if (item != null && !NOT_READ.equals(item)) {
                     if (!printed.isEmpty()) {
                         printed.append(' ');
                     }

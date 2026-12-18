@@ -51,7 +51,14 @@ public final class Siri20XmlWriter implements ContentHandler {
     private static final Map<Mode, Prolog> PROLOGS = prologs();
 
     /** What JAXB writes before the root element, and the root element's namespace declarations */
-    private record Prolog(byte[] header, byte[] rootDeclarations) {
+    private static final class Prolog {
+        private final byte[] header;
+        private final byte[] rootDeclarations;
+
+        Prolog(byte[] header, byte[] rootDeclarations) {
+            this.header = header;
+            this.rootDeclarations = rootDeclarations;
+        }
     }
 
     private final OutputStream out;
@@ -76,7 +83,7 @@ public final class Siri20XmlWriter implements ContentHandler {
 
     @Override
     public void startDocument() throws SAXException {
-        writeRaw(prolog.header());
+        writeRaw(prolog.header);
     }
 
     @Override
@@ -170,7 +177,7 @@ public final class Siri20XmlWriter implements ContentHandler {
 
     private void writeRootDeclarations() throws SAXException {
         if (!rootStarted) {
-            writeRaw(prolog.rootDeclarations());
+            writeRaw(prolog.rootDeclarations);
         }
     }
 

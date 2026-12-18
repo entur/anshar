@@ -1,6 +1,7 @@
 package no.rutebanken.anshar.routes.siri.helpers;
 
 import jakarta.xml.bind.JAXBContext;
+import jakarta.xml.bind.Marshaller;
 import no.rutebanken.anshar.routes.RestRouteBuilder;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Element;
@@ -143,7 +144,7 @@ class Siri20XmlWriterTest {
     }
 
     @Test
-    void outputStreamFailureIsAnIOException() {
+    void outputStreamFailureIsAnIOException() throws Exception {
         IOException failure = new IOException("client went away");
         OutputStream out = new OutputStream() {
             private int written;
@@ -161,8 +162,10 @@ class Siri20XmlWriterTest {
                 }
             }
         };
+        Marshaller marshaller = SIRI20.createMarshaller();
+        Siri situation = situationWithSummary("s", "no", "2.0");
         Exception thrown = assertThrows(Exception.class,
-                () -> SIRI20.createMarshaller().marshal(situationWithSummary("s", "no", "2.0"), new Siri20XmlWriter(out, Siri20XmlWriter.Mode.STREAM)));
+                () -> marshaller.marshal(situation, new Siri20XmlWriter(out, Siri20XmlWriter.Mode.STREAM)));
         Throwable cause = thrown;
         while (cause != null && !(cause instanceof SAXException)) {
             cause = cause.getCause();
