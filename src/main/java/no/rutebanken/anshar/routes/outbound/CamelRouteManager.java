@@ -19,6 +19,7 @@ import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.xml.bind.JAXBException;
+import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.metrics.PrometheusMetricsService;
 import no.rutebanken.anshar.routes.siri.transformer.SiriValueTransformer;
 import no.rutebanken.anshar.routes.RestRouteBuilder;
@@ -95,8 +96,8 @@ public class CamelRouteManager {
     @Value("${anshar.default.max.queue.size.per.outbound.subscription:1000}")
     private int maximumQueueSizePerOutboundSubscription;
 
-    @Value("${anshar.siri20.single-marshal.enabled:true}")
-    private boolean singleMarshal;
+    @Autowired
+    private AnsharConfiguration configuration;
 
     @Value("${anshar.outbound.timeout.socket:15000}")
     private int requestTimeoutMillis;
@@ -826,7 +827,7 @@ public class CamelRouteManager {
         if (transformed.getServiceDelivery() == null) {
             siriContentType = "heartbeat";
         }
-        ChunkedBody body = serializeWithRetry(out -> serializeSiriObject(subscription.getSiriVersion(), transformed, out, singleMarshal));
+        ChunkedBody body = serializeWithRetry(out -> serializeSiriObject(subscription.getSiriVersion(), transformed, out, configuration.isSiri20SingleMarshalEnabled()));
 
         HttpRequest post = HttpRequest.newBuilder()
                 .uri(URI.create(subscription.getAddress()))

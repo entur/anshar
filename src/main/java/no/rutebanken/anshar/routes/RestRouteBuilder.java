@@ -528,6 +528,11 @@ public class RestRouteBuilder extends RouteBuilder {
      * once through the 2.0 filter; without it, it is downgraded to a 2.0 object and marshalled, as before. Both give
      * the same bytes: {@link Siri20XmlWriter.Mode#STREAM} as {@code SiriXml.toXml(siri, null, out)}, and
      * {@link Siri20XmlWriter.Mode#STRING} as {@code SiriXml.toXml(siri).getBytes(UTF_8)}.
+     * <p>
+     * With {@code singleMarshal} the output is streamed to {@code out} while the object is marshalled, in either mode:
+     * a failure part-way through - including for an input that the path without it also rejects, which that path may
+     * reject before writing anything - leaves a truncated body already written to {@code out}. A caller that must not
+     * send a partial body has to write to a buffer first.
      */
     public static void writeSiri20Xml(Siri siri, OutputStream out, Siri20XmlWriter.Mode mode, boolean singleMarshal) throws JAXBException, IOException, XMLStreamException {
         if (singleMarshal) {

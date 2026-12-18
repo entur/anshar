@@ -133,8 +133,8 @@ class SiriVersionWriterTest {
         custom.setTextContent("x");
         assertSameAsReference(etDelivery(journeyWithExtension(custom)));
 
-        // Names not known when the code was compiled
-        String suffix = String.valueOf(System.nanoTime() % 10);
+        // Names not known when the code was compiled: built at run time, so not interned, but the same on every run
+        String suffix = String.valueOf(7);
         String namespace = "urn:anshar:test:" + suffix;
         Element built = document.createElementNS(namespace, "t:custom" + suffix);
         built.setAttributeNS(namespace, "t:attribute" + suffix, "value");

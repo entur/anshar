@@ -43,7 +43,7 @@ final class Siri20Filter implements ContentHandler {
     private static final Siri20Model MODEL = Siri20Model.get();
     private static final Map<String, String> ROOT_NAMESPACES = MODEL.rootNamespaces();
     private static final String XSI = XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI;
-    private static final Attributes NO_ATTRIBUTES = new AttributesImpl();
+    private static final Attributes NO_ATTRIBUTES = new NoAttributes();
 
     // What downgradeSiriVersion does after converting
     private static final String VERSION = "2.0";
@@ -59,6 +59,22 @@ final class Siri20Filter implements ContentHandler {
     private static final Set<String> ADVICE_CONTENT = Set.of("AdviceRef", "Details");
 
     /** An element being written: a class ({@code rule} set) or a leaf ({@code rule} null) */
+    /** An empty {@link Attributes} that cannot be changed, so it can be shared */
+    private static final class NoAttributes implements Attributes {
+        @Override public int getLength() { return 0; }
+        @Override public String getURI(int index) { return null; }
+        @Override public String getLocalName(int index) { return null; }
+        @Override public String getQName(int index) { return null; }
+        @Override public String getType(int index) { return null; }
+        @Override public String getValue(int index) { return null; }
+        @Override public int getIndex(String uri, String localName) { return -1; }
+        @Override public int getIndex(String qName) { return -1; }
+        @Override public String getType(String uri, String localName) { return null; }
+        @Override public String getType(String qName) { return null; }
+        @Override public String getValue(String uri, String localName) { return null; }
+        @Override public String getValue(String qName) { return null; }
+    }
+
     private static final class Frame {
         ClassRule rule;
         // The rule for the text, when it is held to the end of the element; null when the text passes through

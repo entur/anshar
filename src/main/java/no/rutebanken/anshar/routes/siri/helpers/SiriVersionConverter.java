@@ -52,6 +52,10 @@ public final class SiriVersionConverter {
      * {@link RestRouteBuilder#downgradeSiriVersion} of it, to a stream ({@link Siri20XmlWriter.Mode#STREAM}) or to a
      * {@code String} sent as UTF-8 ({@link Siri20XmlWriter.Mode#STRING}). The input is not changed; {@code out} is
      * neither flushed nor closed.
+     * <p>
+     * The output is streamed: it is written to {@code out} while the object is marshalled, in both modes. A failure
+     * part-way through - including for an input that the 2.0 downgrade and marshal also reject - leaves a truncated
+     * body already written to {@code out}. A caller that must not send a partial body has to write to a buffer first.
      * See docs/superpowers/specs/2026-12-18-siri20-single-marshal-filter-design.md.
      *
      * @throws IOException from {@code out}, for instance when the client has gone
