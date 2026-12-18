@@ -4,9 +4,12 @@ import org.entur.siri21.util.SiriXml;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import uk.org.siri.siri21.ActionDataStructure;
+import uk.org.siri.siri21.ActionsStructure;
 import uk.org.siri.siri21.AdviceTypeEnumeration;
 import uk.org.siri.siri21.AlertCauseEnumeration;
 import uk.org.siri.siri21.CheckStatusRequestStructure;
+import uk.org.siri.siri21.ContextStructure;
 import uk.org.siri.siri21.DataFrameRefStructure;
 import uk.org.siri.siri21.DataReceivedResponseStructure;
 import uk.org.siri.siri21.DatedVehicleJourneyIndirectRefStructure;
@@ -14,6 +17,7 @@ import uk.org.siri.siri21.DatedVehicleJourneyRef;
 import uk.org.siri.siri21.DefaultedTextStructure;
 import uk.org.siri.siri21.EstimatedCall;
 import uk.org.siri.siri21.EstimatedTimetableDeliveryStructure;
+import uk.org.siri.siri21.EstimatedTimetableRequestStructure;
 import uk.org.siri.siri21.EstimatedVehicleJourney;
 import uk.org.siri.siri21.EstimatedVersionFrameStructure;
 import uk.org.siri.siri21.Extensions;
@@ -25,10 +29,12 @@ import uk.org.siri.siri21.PtAdviceStructure;
 import uk.org.siri.siri21.PtConsequenceStructure;
 import uk.org.siri.siri21.PtConsequencesStructure;
 import uk.org.siri.siri21.PtSituationElement;
+import uk.org.siri.siri21.PublishToWebAction;
 import uk.org.siri.siri21.QuayRefStructure;
 import uk.org.siri.siri21.RelatedJourneyPartStructure;
 import uk.org.siri.siri21.RequestorRef;
 import uk.org.siri.siri21.ServiceDelivery;
+import uk.org.siri.siri21.ServiceRequest;
 import uk.org.siri.siri21.Siri;
 import uk.org.siri.siri21.SituationExchangeDeliveryStructure;
 import uk.org.siri.siri21.SituationNumber;
@@ -138,6 +144,32 @@ class SiriVersionWriterTest {
         built.appendChild(child);
         built.appendChild(document.createTextNode(" after"));
         assertSameAsReference(etDelivery(journeyWithExtension(built)));
+    }
+
+    @Test
+    void anyTypeContent() throws Exception {
+        // xs:anyType elements: 2.0 keeps the element itself as DOM, with every namespace in scope declared on it
+        Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+        Element content = document.createElementNS("urn:anshar:test", "t:content");
+        content.setAttributeNS("urn:anshar:test", "t:a", "1");
+        content.setAttribute("b", "2");
+        Element child = document.createElementNS("urn:anshar:test:child", "c:child");
+        child.setTextContent("x");
+        content.appendChild(child);
+        content.appendChild(document.createTextNode(" after"));
+        ActionDataStructure data = new ActionDataStructure();
+        data.setName("name");
+        data.getValues().add(content);
+        PublishToWebAction action = new PublishToWebAction();
+        action.getActionDatas().add(data);
+        ActionsStructure actions = new ActionsStructure();
+        actions.getPublishToWebActions().add(action);
+        actions.setExtensions(content.cloneNode(true));
+        ContextStructure context = new ContextStructure();
+        context.setActions(actions);
+        Siri siri = sxDelivery(situation());
+        siri.getServiceDelivery().getSituationExchangeDeliveries().get(0).setPtSituationContext(context);
+        assertSameAsReference(siri);
     }
 
     @Test
@@ -291,6 +323,21 @@ class SiriVersionWriterTest {
         response.getTerminationResponseStatuses().add(status);
         terminated.setTerminateSubscriptionResponse(response);
         assertSameAsReference(terminated);
+    }
+
+    @Test
+    void emptyElementWithA20DefaultGetsTheDefault() throws Exception {
+        // The 2.0 unmarshaller reads an empty element with a default value as the default (Language: "en")
+        EstimatedTimetableRequestStructure empty = new EstimatedTimetableRequestStructure();
+        empty.setRequestTimestamp(NOW);
+        empty.getLanguages().add("");
+        EstimatedTimetableRequestStructure emptyLast = new EstimatedTimetableRequestStructure();
+        emptyLast.getLanguages().addAll(List.of("no", ""));
+        ServiceRequest request = new ServiceRequest();
+        request.getEstimatedTimetableRequests().addAll(List.of(empty, emptyLast));
+        Siri siri = new Siri();
+        siri.setServiceRequest(request);
+        assertSameAsReference(siri);
     }
 
     @Test

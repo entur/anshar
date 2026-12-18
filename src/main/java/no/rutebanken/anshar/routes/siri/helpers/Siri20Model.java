@@ -104,8 +104,12 @@ final class Siri20Model {
     record ElementRule(QName name, int order, boolean collection, ClassRule target, LeafRule leaf, String absentText) {
     }
 
-    /** Text content: {@code enumValues} is {@code null} unless 2.0 has an enum here; {@code rewrite} is {@code null} when the text passes through */
-    record LeafRule(Set<String> enumValues, Rewrite rewrite) {
+    /**
+     * Text content: {@code enumValues} is {@code null} unless 2.0 has an enum here; {@code rewrite} is {@code null} when
+     * the text passes through; {@code emptyText} is the element's 2.0 default value, which the 2.0 unmarshaller reads
+     * instead of empty text, or {@code null}.
+     */
+    record LeafRule(Set<String> enumValues, Rewrite rewrite, String emptyText) {
     }
 
     /** Turns the text the 2.1 marshaller wrote into the text the 2.0 marshaller writes after the 2.0 unmarshaller read it */
@@ -394,8 +398,9 @@ final class Siri20Model {
         RuntimeNonElement t20 = ref20.getTarget();
         boolean list = p20 instanceof RuntimeElementPropertyInfo e && e.isValueList();
         Set<String> enumValues = t20 instanceof RuntimeEnumLeafInfo enum20 && !list ? lexicalValues(enum20) : null;
+        String emptyText = ref20 instanceof RuntimeTypeRef typeRef ? typeRef.getDefaultValue() : null;
         if (ref21 == null) {
-            return new LeafRule(enumValues, null);
+            return new LeafRule(enumValues, null, emptyText);
         }
         RuntimeNonElement t21 = ref21.getTarget();
         if (t20 instanceof RuntimeEnumLeafInfo enum20 && t21 instanceof RuntimeEnumLeafInfo enum21) {
@@ -412,10 +417,10 @@ final class Siri20Model {
                 || !Objects.equals(adapterType(p20), adapterType(p21))
                 || (p20.getAdapter() != null && REWRITTEN_ADAPTER_TYPES.contains(p20.getAdapter().customType));
         if (!rewrite) {
-            return new LeafRule(enumValues, null);
+            return new LeafRule(enumValues, null, emptyText);
         }
         differences.add(new Difference(Difference.Kind.REWRITE, siri20Class, detail));
-        return new LeafRule(enumValues, new TransducerRewrite(transducer(siri20Class, p20, t20), adapter(p20), p20.id() == ID.ID, list));
+        return new LeafRule(enumValues, new TransducerRewrite(transducer(siri20Class, p20, t20), adapter(p20), p20.id() == ID.ID, list), emptyText);
     }
 
     /**

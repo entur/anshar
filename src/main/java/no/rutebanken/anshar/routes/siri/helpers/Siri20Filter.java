@@ -195,6 +195,8 @@ final class Siri20Filter implements ContentHandler {
         beginChild(parent, element.order(), element.collection(), localName);
         if (element.leaf() != null) {
             startLeaf(element.leaf(), uri, localName, qName);
+        } else if (element.target() == Siri20Model.ANY) {
+            passThroughAnyType(uri, localName, qName, atts);
         } else {
             startClass(parent, element.target(), uri, localName, qName, atts);
         }
@@ -310,6 +312,63 @@ final class Siri20Filter implements ContentHandler {
         emitStart(uri, localName, qName, sortedByName(atts));
     }
 
+    /**
+     * Writes an {@code xs:anyType} element as the 2.0 marshaller writes the DOM element the 2.0 unmarshaller made of it:
+     * the element carries every prefix in scope as an {@code xmlns} attribute, DOM sorts these with the other
+     * attributes by name, and the marshaller goes through them in that order, declaring an {@code xmlns} prefix if it
+     * is not bound to its namespace and an attribute's namespace if no prefix is bound to it. Its content passes
+     * through as DOM.
+     */
+    private void passThroughAnyType(String uri, String localName, String qName, Attributes atts) throws SAXException {
+        List<String> bindings = inScopeIn21();
+        if (passDepth == passMarks.length) {
+            passMarks = Arrays.copyOf(passMarks, passDepth * 2);
+        }
+        passMarks[passDepth++] = outputScope.size();
+        pendingMappings.clear();
+        Attributes sorted = sortedByName(atts);
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < bindings.size(); i += 2) {
+            names.add(attributeName(bindings.get(i)));
+        }
+        for (int i = 0; i < sorted.getLength(); i++) {
+            names.add(sorted.getQName(i));
+        }
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+            order.add(i);
+        }
+        order.sort(Comparator.comparing(names::get));
+        int attributes = bindings.size() / 2;
+        for (int i : order) {
+            if (i < attributes) {
+                String prefix = bindings.get(2 * i);
+                String namespace = bindings.get(2 * i + 1);
+                if (!namespace.equals(outputNamespace(prefix))) {
+                    emitMapping(prefix, namespace);
+                }
+            } else {
+                String namespace = sorted.getURI(i - attributes);
+                String attributeQName = sorted.getQName(i - attributes);
+                int colon = attributeQName.indexOf(':');
+                if (!namespace.isEmpty() && !XMLConstants.XML_NS_URI.equals(namespace) && !hasPrefixFor(namespace) && colon > 0) {
+                    emitMapping(attributeQName.substring(0, colon), namespace);
+                }
+            }
+        }
+        emitStart(uri, localName, qName, sorted);
+    }
+
+    /** Whether a non-empty prefix is bound to the namespace in the output */
+    private boolean hasPrefixFor(String namespace) {
+        for (int i = outputScope.size() - 2; i >= 0; i -= 2) {
+            if (!outputScope.get(i).isEmpty() && outputScope.get(i + 1).equals(namespace)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The name of the {@code xmlns} attribute that declares a prefix */
     private static String attributeName(String prefix) {
         return prefix.isEmpty() ? "xmlns" : "xmlns:" + prefix;
@@ -367,7 +426,7 @@ final class Siri20Filter implements ContentHandler {
 
     private void startLeaf(LeafRule leaf, String uri, String localName, String qName) throws SAXException {
         Frame frame = push();
-        frame.text = leaf.rewrite() != null || leaf.enumValues() != null ? leaf : null;
+        frame.text = leaf.rewrite() != null || leaf.enumValues() != null || leaf.emptyText() != null ? leaf : null;
         if (frame.text != null) {
             // Held to the end: the element is written only if 2.0 keeps the value
             text.setLength(0);
@@ -586,11 +645,12 @@ final class Siri20Filter implements ContentHandler {
     }
 
     /** The text 2.0 writes for a value, or null if 2.0 drops it */
-    private static String convert(LeafRule rule, String value) {
+    private static String convert(LeafRule rule, String text) {
+        String value = text.isEmpty() && rule.emptyText() != null ? rule.emptyText() : text;
         if (rule.rewrite() != null) {
             return rule.rewrite().apply(value);
         }
-        return rule.enumValues().contains(value) ? value : null;
+        return rule.enumValues() == null || rule.enumValues().contains(value) ? value : null;
     }
 
     /** The name an xsi:type value gives, read with the prefixes in scope */
