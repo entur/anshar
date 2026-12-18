@@ -114,7 +114,17 @@ final class Siri20Model {
 
     /** Turns the text the 2.1 marshaller wrote into the text the 2.0 marshaller writes after the 2.0 unmarshaller read it */
     interface Rewrite {
-        /** @return the 2.0 text, or {@code null} if the 2.0 unmarshaller drops the value */
+        /**
+         * What {@link #apply} returns, compared by identity, when the 2.0 unmarshaller cannot read the text: it reports
+         * the error and leaves the property as it was, so an earlier occurrence of a single element stays
+         */
+        @SuppressWarnings("StringOperationCanBeSimplified")
+        String NOT_READ = new String("not read");
+
+        /**
+         * @return the 2.0 text; {@code null} if the 2.0 unmarshaller reads no value, which unsets the property; or
+         * {@link #NOT_READ}
+         */
         String apply(String text21);
     }
 
@@ -481,7 +491,7 @@ final class Siri20Model {
             StringBuilder printed = new StringBuilder();
             for (String token : text21.split("[ \t\r\n]+")) {
                 String item = token.isEmpty() ? null : item(token);
-                if (item != null) {
+                if (item != null && item != NOT_READ) {
                     if (!printed.isEmpty()) {
                         printed.append(' ');
                     }
@@ -499,7 +509,7 @@ final class Siri20Model {
                     value = adapter.unmarshal(value);
                 }
             } catch (Exception e) {
-                return null;   // the unmarshaller reports the error and leaves the property unset
+                return NOT_READ;   // the unmarshaller reports the error and leaves the property as it was
             }
             if (value == null) {
                 return null;

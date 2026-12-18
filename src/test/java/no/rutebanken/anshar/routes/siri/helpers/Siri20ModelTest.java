@@ -134,7 +134,8 @@ class Siri20ModelTest {
     @Test
     void textThe20UnmarshallerCannotReadIsDropped() {
         Rewrite time = rule(uk.org.siri.siri20.EstimatedCall.class).element(siri("AimedArrivalTime")).leaf().rewrite();
-        assertNull(time.apply("not a time"));
+        // The adapter throws: the unmarshaller leaves the property as it was, unlike a parse that gives no value
+        assertSame(Rewrite.NOT_READ, time.apply("not a time"));
     }
 
     @Test

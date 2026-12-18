@@ -86,7 +86,24 @@ final class Siri20Filter implements ContentHandler {
         List<Event> current = head;
     }
 
-    private record Child(int order, boolean collection, String localName, List<Event> events) {
+    private static final class Child {
+        final int order;
+        final boolean collection;
+        final String localName;
+        final List<Event> events;
+        // A leaf 2.0 reads as no value: it writes nothing, and unsets what an earlier single occurrence set
+        boolean unsets;
+
+        Child(int order, boolean collection, String localName, List<Event> events) {
+            this.order = order;
+            this.collection = collection;
+            this.localName = localName;
+            this.events = events;
+        }
+
+        int order() {
+            return order;
+        }
     }
 
     private sealed interface Event {
@@ -217,14 +234,16 @@ final class Siri20Filter implements ContentHandler {
         Frame frame = frames[--depth];
         String value = frame.text == null ? null : convert(frame.text, text.toString());
         if (frame.rule == null && frame.text != null) {
-            if (value != null) {
+            if (value != null && value != Rewrite.NOT_READ) {
                 emitMappings(frame.mappings, false, false);
                 emitStart(frame.uri, frame.localName, frame.qName, NO_ATTRIBUTES);
                 emitText(value);
                 emitEnd(uri, localName, qName);
+            } else if (value == null && frames[depth - 1].recording != null) {
+                frames[depth - 1].recording.children.getLast().unsets = true;
             }
         } else {
-            if (value != null) {
+            if (value != null && value != Rewrite.NOT_READ) {
                 emitText(value);
             }
             if (frame.recording != null) {
@@ -510,8 +529,14 @@ final class Siri20Filter implements ContentHandler {
         boolean hasAdviceContent = false;
         for (int i = children.size() - 1; i >= 0; i--) {
             Child child = children.get(i);
-            if (child.events.isEmpty() || (!child.collection && singles.get(child.order))) {
-                continue;   // dropped, or a single element 2.0 replaces with a later one
+            if (!child.collection && singles.get(child.order)) {
+                continue;   // a single element 2.0 replaces with a later one
+            }
+            if (child.events.isEmpty()) {
+                if (child.unsets && !child.collection) {
+                    singles.set(child.order);
+                }
+                continue;   // dropped
             }
             if (!child.collection) {
                 singles.set(child.order);
@@ -607,6 +632,7 @@ final class Siri20Filter implements ContentHandler {
             } else if (rule.attributes().contains(name)) {
                 Rewrite rewrite = rule.attributeRewrites().get(name);
                 value = rewrite == null ? value : rewrite.apply(value);
+                value = value == Rewrite.NOT_READ ? null : value;
             } else if (!rule.wildcard() && !(XSI.equals(name.getNamespaceURI()) && "type".equals(name.getLocalPart()))) {
                 value = null;
             }
@@ -644,7 +670,7 @@ final class Siri20Filter implements ContentHandler {
         }
     }
 
-    /** The text 2.0 writes for a value, or null if 2.0 drops it */
+    /** The text 2.0 writes for a value: null if 2.0 reads no value, {@link Rewrite#NOT_READ} if it cannot read it */
     private static String convert(LeafRule rule, String text) {
         String value = text.isEmpty() && rule.emptyText() != null ? rule.emptyText() : text;
         if (rule.rewrite() != null) {

@@ -39,6 +39,7 @@ import uk.org.siri.siri21.Siri;
 import uk.org.siri.siri21.SituationExchangeDeliveryStructure;
 import uk.org.siri.siri21.SituationNumber;
 import uk.org.siri.siri21.StopAssignmentStructure;
+import uk.org.siri.siri21.StopMonitoringRequestStructure;
 import uk.org.siri.siri21.StopPointRefStructure;
 import uk.org.siri.siri21.TerminateSubscriptionResponseStructure;
 import uk.org.siri.siri21.TerminationResponseStatusStructure;
@@ -249,6 +250,20 @@ class SiriVersionWriterTest {
         call.getArrivalStopAssignments().add(stopAssignment("NSR:Quay:2"));
         call.getDepartureStopAssignments().add(stopAssignment("NSR:Quay:3"));
         assertSameAsReference(etDelivery(journey));
+    }
+
+    @Test
+    void repeatedSingleLeafWhoseLastValue20CannotRead() throws Exception {
+        // Language is a list in 2.1 and a single boolean in 2.0's StopMonitoringRequest
+        ServiceRequest request = new ServiceRequest();
+        for (List<String> languages : List.of(List.of("true", "no"), List.of("no", "true"), List.of("true", ""), List.of("no"))) {
+            StopMonitoringRequestStructure stopMonitoring = new StopMonitoringRequestStructure();
+            stopMonitoring.getLanguages().addAll(languages);
+            request.getStopMonitoringRequests().add(stopMonitoring);
+        }
+        Siri siri = new Siri();
+        siri.setServiceRequest(request);
+        assertSameAsReference(siri);
     }
 
     @Test
