@@ -551,23 +551,7 @@ public class RestRouteBuilder extends RouteBuilder {
     public static uk.org.siri.siri20.Siri downgradeSiriVersion(Siri response) throws JAXBException, XMLStreamException {
         uk.org.siri.siri20.Siri siri20Response;
         try {
-
-            if (containsTaxiJourneys(response)) {
-                // Only copy when something must be removed - the response may be shared, and must not be altered
-                Siri siri = SiriObjectFactory.deepCopy(response);
-                for (uk.org.siri.siri21.EstimatedTimetableDeliveryStructure delivery : siri.getServiceDelivery().getEstimatedTimetableDeliveries()) {
-                    if (delivery.getEstimatedJourneyVersionFrames() != null && !delivery.getEstimatedJourneyVersionFrames().isEmpty()) {
-                        for (EstimatedVersionFrameStructure frameStructure : delivery.getEstimatedJourneyVersionFrames()) {
-                            // Remove updates with taxi-mode - as it is not supported in SIRI 2.0
-                            frameStructure.getEstimatedVehicleJourneies().removeIf(
-                                    estimatedVehicleJourney ->
-                                            estimatedVehicleJourney.getVehicleModes().contains(VehicleModesEnumeration.TAXI)
-                            );
-                        }
-                    }
-                }
-                response = siri;
-            }
+            response = withoutTaxiJourneys(response);
 
             // Convert to a Siri 2.0 object without building the XML text
             siri20Response = SiriVersionConverter.toSiri20(response);
@@ -623,6 +607,28 @@ public class RestRouteBuilder extends RouteBuilder {
             }
         }
         return siri20Response;
+    }
+
+    /**
+     * The response without ET journeys in TAXI mode, which SIRI 2.0 does not support. The response may be shared and
+     * is not altered: it is copied only when there is something to remove, and returned as it is otherwise.
+     */
+    public static Siri withoutTaxiJourneys(Siri response) {
+        if (!containsTaxiJourneys(response)) {
+            return response;
+        }
+        Siri siri = SiriObjectFactory.deepCopy(response);
+        for (uk.org.siri.siri21.EstimatedTimetableDeliveryStructure delivery : siri.getServiceDelivery().getEstimatedTimetableDeliveries()) {
+            if (delivery.getEstimatedJourneyVersionFrames() != null && !delivery.getEstimatedJourneyVersionFrames().isEmpty()) {
+                for (EstimatedVersionFrameStructure frameStructure : delivery.getEstimatedJourneyVersionFrames()) {
+                    frameStructure.getEstimatedVehicleJourneies().removeIf(
+                            estimatedVehicleJourney ->
+                                    estimatedVehicleJourney.getVehicleModes().contains(VehicleModesEnumeration.TAXI)
+                    );
+                }
+            }
+        }
+        return siri;
     }
 
     private static boolean containsTaxiJourneys(Siri siri) {

@@ -1,0 +1,630 @@
+package no.rutebanken.anshar.routes.siri.helpers;
+
+import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.ClassRule;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.ElementRule;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.LeafRule;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Rewrite;
+import org.xml.sax.Attributes;
+import org.xml.sax.ContentHandler;
+import org.xml.sax.Locator;
+import org.xml.sax.SAXException;
+import org.xml.sax.helpers.AttributesImpl;
+
+import javax.xml.XMLConstants;
+import javax.xml.namespace.QName;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Turns the SIRI 2.1 marshaller's SAX events into the events the SIRI 2.0 marshaller produces for the same content
+ * after {@code RestRouteBuilder.downgradeSiriVersion}, that is after the 2.0 unmarshaller has read it. Following
+ * {@link Siri20Model}, it drops what 2.0 does not have (elements with their subtree, attributes, enum values),
+ * rewrites text that 2.0 reads and prints differently, and puts the children of a buffered class in 2.0 order,
+ * keeping the last of a repeated single element. Content of a class that takes any content (such as
+ * {@code Extensions}) passes through unchanged.
+ * <p>
+ * It also does what {@code downgradeSiriVersion} does after converting: {@code version="2.0"} on {@code Siri} and on
+ * the ET, VM and SX deliveries of a {@code ServiceDelivery}, and no {@code Advice} left with neither {@code AdviceRef}
+ * nor {@code Details} in the situations of an SX delivery.
+ * <p>
+ * Text passes through in the calls it arrives in, except where it must be read whole (enums and rewrites). Prefix
+ * mappings are passed on before the element they belong to; {@code endPrefixMapping} is not passed on. Root-level
+ * mappings are passed on only for the 2.0 root namespaces. One instance filters one document.
+ */
+final class Siri20Filter implements ContentHandler {
+
+    private static final Siri20Model MODEL = Siri20Model.get();
+    private static final Map<String, String> ROOT_NAMESPACES = MODEL.rootNamespaces();
+    private static final String XSI = XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI;
+    private static final Attributes NO_ATTRIBUTES = new AttributesImpl();
+
+    // What downgradeSiriVersion does after converting
+    private static final String VERSION = "2.0";
+    private static final QName VERSION_ATTRIBUTE = new QName("", "version");
+    private static final Class<?> SERVICE_DELIVERY = uk.org.siri.siri20.ServiceDelivery.class;
+    private static final Class<?> SX_DELIVERY = uk.org.siri.siri20.SituationExchangeDeliveryStructure.class;
+    private static final Set<Class<?>> VERSIONED_DELIVERIES = Set.of(uk.org.siri.siri20.EstimatedTimetableDeliveryStructure.class,
+            uk.org.siri.siri20.VehicleMonitoringDeliveryStructure.class, SX_DELIVERY);
+    private static final Class<?> SITUATION = uk.org.siri.siri20.PtSituationElement.class;
+    private static final Class<?> ADVICE = uk.org.siri.siri20.PtAdviceStructure.class;
+    private static final Set<String> ADVICE_CONTENT = Set.of("AdviceRef", "Details");
+
+    /** An element being written: a class ({@code rule} set) or a leaf ({@code rule} null) */
+    private static final class Frame {
+        ClassRule rule;
+        // The rule for the text, when it is held to the end of the element; null when the text passes through
+        LeafRule text;
+        // The events of this element, held to its end; null when they go straight out
+        Recording recording;
+        // Where events went before this element's recording
+        Recording outer;
+        boolean inSxDelivery;
+        boolean inSituation;
+        // The prefix mappings declared on this element in 2.1, as prefix, URI pairs
+        final List<String> mappings = new ArrayList<>();
+        // The size of the output scope before this element's declarations
+        int outputMark;
+        // A leaf's start, held with its text
+        String uri;
+        String localName;
+        String qName;
+    }
+
+    /** The events of a buffered element: its start, then each child's events, to be put in 2.0 order at its end */
+    private static final class Recording {
+        final List<Event> head = new ArrayList<>();
+        final List<Child> children = new ArrayList<>();
+        List<Event> current = head;
+    }
+
+    private record Child(int order, boolean collection, String localName, List<Event> events) {
+    }
+
+    private sealed interface Event {
+        void send(ContentHandler target) throws SAXException;
+    }
+
+    private record PrefixMapping(String prefix, String uri) implements Event {
+        public void send(ContentHandler target) throws SAXException {
+            target.startPrefixMapping(prefix, uri);
+        }
+    }
+
+    private record Start(String uri, String localName, String qName, Attributes attributes) implements Event {
+        public void send(ContentHandler target) throws SAXException {
+            target.startElement(uri, localName, qName, attributes);
+        }
+    }
+
+    private record End(String uri, String localName, String qName) implements Event {
+        public void send(ContentHandler target) throws SAXException {
+            target.endElement(uri, localName, qName);
+        }
+    }
+
+    private record Text(char[] chars) implements Event {
+        public void send(ContentHandler target) throws SAXException {
+            target.characters(chars, 0, chars.length);
+        }
+    }
+
+    private final ContentHandler target;
+    private Frame[] frames = new Frame[32];
+    private int depth;
+    // Depth within an element 2.0 drops, or within content that passes through unchanged
+    private int skipDepth;
+    private int passDepth;
+    // Prefix mappings for the next element, as prefix, URI pairs
+    private final List<String> pendingMappings = new ArrayList<>();
+    // The prefix mappings in scope in the output, as prefix, URI pairs, and its size before each passed-through element
+    private final List<String> outputScope = new ArrayList<>();
+    private int[] passMarks = new int[8];
+    // Where events go: the innermost buffered element's recording, or the target when null
+    private Recording recording;
+    private final StringBuilder text = new StringBuilder();
+
+    Siri20Filter(ContentHandler target) {
+        this.target = target;
+    }
+
+    @Override
+    public void startDocument() throws SAXException {
+        target.startDocument();
+    }
+
+    @Override
+    public void endDocument() throws SAXException {
+        target.endDocument();
+    }
+
+    @Override
+    public void startPrefixMapping(String prefix, String uri) {
+        if (skipDepth == 0) {
+            pendingMappings.add(prefix);
+            pendingMappings.add(uri);
+        }
+    }
+
+    @Override
+    public void endPrefixMapping(String prefix) {
+        // Declarations end with their element
+    }
+
+    @Override
+    public void startElement(String uri, String localName, String qName, Attributes atts) throws SAXException {
+        if (skipDepth > 0) {
+            skipDepth++;
+            return;
+        }
+        if (passDepth > 0) {
+            passThrough(uri, localName, qName, atts, List.copyOf(pendingMappings));
+            return;
+        }
+        if (depth == 0) {
+            ROOT_NAMESPACES.forEach((prefix, namespace) -> {
+                outputScope.add(prefix);
+                outputScope.add(namespace);
+            });
+            startClass(null, MODEL.rootRule(), uri, localName, qName, atts);
+            return;
+        }
+        Frame parent = frames[depth - 1];
+        if (parent.rule == null) {
+            skip();   // 2.0 reads only the text of a leaf
+            return;
+        }
+        ElementRule element = parent.rule.element(new QName(uri, localName));
+        if (element == null) {
+            if (parent.rule.wildcard()) {
+                beginChild(parent, Integer.MAX_VALUE, true, localName);
+                passThrough(uri, localName, qName, atts, inScopeIn21());
+            } else {
+                skip();
+            }
+            return;
+        }
+        beginChild(parent, element.order(), element.collection(), localName);
+        if (element.leaf() != null) {
+            startLeaf(element.leaf(), uri, localName, qName);
+        } else {
+            startClass(parent, element.target(), uri, localName, qName, atts);
+        }
+    }
+
+    @Override
+    public void endElement(String uri, String localName, String qName) throws SAXException {
+        if (skipDepth > 0) {
+            skipDepth--;
+            return;
+        }
+        if (passDepth > 0) {
+            passDepth--;
+            emitEnd(uri, localName, qName);
+            truncateOutputScope(passMarks[passDepth]);
+            return;
+        }
+        Frame frame = frames[--depth];
+        String value = frame.text == null ? null : convert(frame.text, text.toString());
+        if (frame.rule == null && frame.text != null) {
+            if (value != null) {
+                emitMappings(frame.mappings, false, false);
+                emitStart(frame.uri, frame.localName, frame.qName, NO_ATTRIBUTES);
+                emitText(value);
+                emitEnd(uri, localName, qName);
+            }
+        } else {
+            if (value != null) {
+                emitText(value);
+            }
+            if (frame.recording != null) {
+                recording = frame.outer;
+                replay(frame, new End(uri, localName, qName));
+            } else {
+                emitEnd(uri, localName, qName);
+            }
+        }
+        truncateOutputScope(frame.outputMark);
+    }
+
+    @Override
+    public void characters(char[] ch, int start, int length) throws SAXException {
+        if (skipDepth > 0) {
+            return;
+        }
+        if (passDepth > 0) {
+            emitText(ch, start, length);
+            return;
+        }
+        Frame frame = frames[depth - 1];
+        if (frame.text != null) {
+            text.append(ch, start, length);
+        } else if (frame.rule == null || frame.rule.value() != null || frame.rule.wildcard()) {
+            emitText(ch, start, length);
+        }
+        // Otherwise a class without a text value: 2.0 ignores the text
+    }
+
+    @Override
+    public void ignorableWhitespace(char[] ch, int start, int length) throws SAXException {
+        characters(ch, start, length);
+    }
+
+    @Override
+    public void processingInstruction(String target, String data) throws SAXException {
+        this.target.processingInstruction(target, data);
+    }
+
+    @Override
+    public void skippedEntity(String name) throws SAXException {
+        target.skippedEntity(name);
+    }
+
+    @Override
+    public void setDocumentLocator(Locator locator) {
+        // Not needed
+    }
+
+    // --- Elements
+
+    private void skip() {
+        skipDepth = 1;
+        pendingMappings.clear();
+    }
+
+    /**
+     * Writes an element 2.0 keeps as DOM, as the 2.0 marshaller writes that DOM: the 2.0 unmarshaller puts
+     * {@code bindings} on the DOM element as {@code xmlns} attributes (all prefixes in scope on the element a DOM starts
+     * with, the newly declared ones below it); DOM sorts attributes by name; the marshaller then declares those not in
+     * scope in the output, the element's own prefix first.
+     */
+    private void passThrough(String uri, String localName, String qName, Attributes atts, List<String> bindings) throws SAXException {
+        if (passDepth == passMarks.length) {
+            passMarks = Arrays.copyOf(passMarks, passDepth * 2);
+        }
+        passMarks[passDepth++] = outputScope.size();
+        pendingMappings.clear();
+        int colon = qName.indexOf(':');
+        String ownPrefix = colon < 0 ? "" : qName.substring(0, colon);
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < bindings.size(); i += 2) {
+            order.add(i);
+        }
+        order.sort(Comparator.comparing((Integer i) -> !(bindings.get(i).equals(ownPrefix) && bindings.get(i + 1).equals(uri)))
+                .thenComparing(i -> attributeName(bindings.get(i))));
+        for (int i : order) {
+            String prefix = bindings.get(i);
+            String namespace = bindings.get(i + 1);
+            if (!namespace.equals(outputNamespace(prefix))) {
+                emitMapping(prefix, namespace);
+            }
+        }
+        emitStart(uri, localName, qName, sortedByName(atts));
+    }
+
+    /** The name of the {@code xmlns} attribute that declares a prefix */
+    private static String attributeName(String prefix) {
+        return prefix.isEmpty() ? "xmlns" : "xmlns:" + prefix;
+    }
+
+    /** The attributes in DOM's order: by name */
+    private static Attributes sortedByName(Attributes atts) {
+        for (int i = 1; i < atts.getLength(); i++) {
+            if (atts.getQName(i - 1).compareTo(atts.getQName(i)) > 0) {
+                List<Integer> order = new ArrayList<>();
+                for (int j = 0; j < atts.getLength(); j++) {
+                    order.add(j);
+                }
+                order.sort(Comparator.comparing(atts::getQName));
+                AttributesImpl sorted = new AttributesImpl();
+                for (int j : order) {
+                    sorted.addAttribute(atts.getURI(j), atts.getLocalName(j), atts.getQName(j), atts.getType(j), atts.getValue(j));
+                }
+                return sorted;
+            }
+        }
+        return atts;
+    }
+
+    /** The prefix mappings in scope in the 2.1 events, including those declared on the next element, innermost last */
+    private List<String> inScopeIn21() {
+        Map<String, String> inScope = new LinkedHashMap<>();
+        for (int i = 0; i < depth; i++) {
+            putMappings(inScope, frames[i].mappings);
+        }
+        putMappings(inScope, pendingMappings);
+        List<String> bindings = new ArrayList<>();
+        inScope.forEach((prefix, namespace) -> {
+            bindings.add(prefix);
+            bindings.add(namespace);
+        });
+        return bindings;
+    }
+
+    private static void putMappings(Map<String, String> inScope, List<String> mappings) {
+        for (int i = 0; i < mappings.size(); i += 2) {
+            inScope.put(mappings.get(i), mappings.get(i + 1));
+        }
+    }
+
+    private String outputNamespace(String prefix) {
+        return namespace(outputScope, prefix);
+    }
+
+    private void truncateOutputScope(int size) {
+        while (outputScope.size() > size) {
+            outputScope.removeLast();
+        }
+    }
+
+    private void startLeaf(LeafRule leaf, String uri, String localName, String qName) throws SAXException {
+        Frame frame = push();
+        frame.text = leaf.rewrite() != null || leaf.enumValues() != null ? leaf : null;
+        if (frame.text != null) {
+            // Held to the end: the element is written only if 2.0 keeps the value
+            text.setLength(0);
+            frame.uri = uri;
+            frame.localName = localName;
+            frame.qName = qName;
+        } else {
+            emitMappings(pendingMappings, false, false);
+            emitStart(uri, localName, qName, NO_ATTRIBUTES);   // 2.0 leaves have no attributes
+        }
+        frame.mappings.addAll(pendingMappings);
+        pendingMappings.clear();
+    }
+
+    private void startClass(Frame parent, ClassRule declared, String uri, String localName, String qName, Attributes atts) throws SAXException {
+        ClassRule rule = declared;
+        int xsiType = atts.getIndex(XSI, "type");
+        boolean dropXsiType = false;
+        if (xsiType >= 0) {
+            ClassRule typed = MODEL.ruleForXsiType(resolve(atts.getValue(xsiType)));
+            if (typed != null) {
+                rule = typed;
+            } else {
+                dropXsiType = true;   // a type 2.0 does not have: written as the declared type
+            }
+        }
+        Class<?> siri20Class = rule.siri20Class();
+        boolean inServiceDelivery = parent != null && parent.rule.siri20Class() == SERVICE_DELIVERY;
+        boolean versioned = parent == null || (inServiceDelivery && VERSIONED_DELIVERIES.contains(siri20Class));
+        Attributes attributes = attributes(rule, atts, dropXsiType ? xsiType : -1, versioned);
+
+        Frame frame = push();
+        frame.rule = rule;
+        LeafRule value = rule.value();
+        frame.text = value != null && (value.rewrite() != null || value.enumValues() != null) ? value : null;
+        if (frame.text != null) {
+            text.setLength(0);
+        }
+        frame.inSxDelivery = parent != null && (parent.inSxDelivery || (inServiceDelivery && siri20Class == SX_DELIVERY));
+        frame.inSituation = parent != null && (parent.inSituation || (parent.inSxDelivery && siri20Class == SITUATION));
+        frame.outer = recording;
+        if (rule.buffered()) {
+            frame.recording = new Recording();
+            recording = frame.recording;
+        }
+        emitMappings(pendingMappings, parent == null, dropXsiType);
+        frame.mappings.addAll(pendingMappings);
+        pendingMappings.clear();
+        emitStart(uri, localName, qName, attributes);
+    }
+
+    /** A child of a buffered element starts: its events are kept apart, to be put in order at the parent's end */
+    private static void beginChild(Frame parent, int order, boolean collection, String localName) {
+        if (parent.recording != null) {
+            Child child = new Child(order, collection, localName, new ArrayList<>());
+            parent.recording.children.add(child);
+            parent.recording.current = child.events;
+        }
+    }
+
+    /** Writes a buffered element's events where they go now, its children in 2.0 order */
+    private void replay(Frame frame, End end) throws SAXException {
+        List<Child> children = frame.recording.children;
+        List<Child> kept = new ArrayList<>(children.size());
+        BitSet singles = new BitSet();
+        boolean hasAdviceContent = false;
+        for (int i = children.size() - 1; i >= 0; i--) {
+            Child child = children.get(i);
+            if (child.events.isEmpty() || (!child.collection && singles.get(child.order))) {
+                continue;   // dropped, or a single element 2.0 replaces with a later one
+            }
+            if (!child.collection) {
+                singles.set(child.order);
+            }
+            hasAdviceContent |= ADVICE_CONTENT.contains(child.localName);
+            kept.add(child);
+        }
+        if (frame.rule.siri20Class() == ADVICE && frame.inSituation && !hasAdviceContent) {
+            return;   // downgradeSiriVersion removes an Advice left empty
+        }
+        kept = kept.reversed();
+        kept.sort(Comparator.comparingInt(Child::order));   // stable: collections keep their order
+        for (Event event : frame.recording.head) {
+            emit(event);
+        }
+        for (Child child : kept) {
+            for (Event event : child.events) {
+                emit(event);
+            }
+        }
+        emit(end);
+    }
+
+    private Frame push() {
+        if (depth == frames.length) {
+            frames = Arrays.copyOf(frames, depth * 2);
+        }
+        Frame frame = frames[depth];
+        if (frame == null) {
+            frame = new Frame();
+            frames[depth] = frame;
+        }
+        depth++;
+        frame.rule = null;
+        frame.text = null;
+        frame.recording = null;
+        frame.outer = null;
+        frame.inSxDelivery = false;
+        frame.inSituation = false;
+        frame.mappings.clear();
+        frame.outputMark = outputScope.size();
+        return frame;
+    }
+
+    // --- Attributes and text
+
+    /** The attributes 2.0 keeps, rewritten as 2.0 prints them, with the version set where downgradeSiriVersion sets it */
+    private static Attributes attributes(ClassRule rule, Attributes atts, int drop, boolean versioned) {
+        if (atts.getLength() == 0 && !versioned) {
+            return NO_ATTRIBUTES;
+        }
+        AttributesImpl kept = new AttributesImpl();
+        boolean hasVersion = false;
+        for (int i = 0; i < atts.getLength(); i++) {
+            if (i == drop) {
+                continue;
+            }
+            String value = atts.getValue(i);
+            QName name = new QName(atts.getURI(i), atts.getLocalName(i));
+            if (versioned && name.equals(VERSION_ATTRIBUTE)) {
+                value = VERSION;
+                hasVersion = true;
+            } else if (rule.attributes().contains(name)) {
+                Rewrite rewrite = rule.attributeRewrites().get(name);
+                value = rewrite == null ? value : rewrite.apply(value);
+            } else if (!rule.wildcard() && !(XSI.equals(name.getNamespaceURI()) && "type".equals(name.getLocalPart()))) {
+                value = null;
+            }
+            if (value != null) {
+                kept.addAttribute(atts.getURI(i), atts.getLocalName(i), atts.getQName(i), atts.getType(i), value);
+            }
+        }
+        if (versioned && !hasVersion) {
+            addVersion(rule, kept);
+        }
+        return kept;
+    }
+
+    /** Inserts the version where the 2.0 marshaller writes it: in the 2.0 attribute order, after any xsi:type */
+    private static void addVersion(ClassRule rule, AttributesImpl attributes) {
+        List<QName> order = new ArrayList<>(rule.attributes());
+        int versionOrder = order.indexOf(VERSION_ATTRIBUTE);
+        int position = attributes.getLength();
+        for (int i = 0; i < attributes.getLength(); i++) {
+            int attributeOrder = order.indexOf(new QName(attributes.getURI(i), attributes.getLocalName(i)));
+            if (attributeOrder > versionOrder) {
+                position = i;
+                break;
+            }
+        }
+        AttributesImpl copy = new AttributesImpl(attributes);
+        attributes.clear();
+        for (int i = 0; i <= copy.getLength(); i++) {
+            if (i == position) {
+                attributes.addAttribute("", VERSION_ATTRIBUTE.getLocalPart(), VERSION_ATTRIBUTE.getLocalPart(), "CDATA", VERSION);
+            }
+            if (i < copy.getLength()) {
+                attributes.addAttribute(copy.getURI(i), copy.getLocalName(i), copy.getQName(i), copy.getType(i), copy.getValue(i));
+            }
+        }
+    }
+
+    /** The text 2.0 writes for a value, or null if 2.0 drops it */
+    private static String convert(LeafRule rule, String value) {
+        if (rule.rewrite() != null) {
+            return rule.rewrite().apply(value);
+        }
+        return rule.enumValues().contains(value) ? value : null;
+    }
+
+    /** The name an xsi:type value gives, read with the prefixes in scope */
+    private QName resolve(String typeName) {
+        String trimmed = typeName.trim();
+        int colon = trimmed.indexOf(':');
+        String prefix = colon < 0 ? "" : trimmed.substring(0, colon);
+        String uri = namespace(pendingMappings, prefix);
+        for (int i = depth - 1; uri == null && i >= 0; i--) {
+            uri = namespace(frames[i].mappings, prefix);
+        }
+        return new QName(uri == null ? "" : uri, trimmed.substring(colon + 1));
+    }
+
+    private static String namespace(List<String> mappings, String prefix) {
+        for (int i = mappings.size() - 2; i >= 0; i -= 2) {
+            if (mappings.get(i).equals(prefix)) {
+                return mappings.get(i + 1);
+            }
+        }
+        return null;
+    }
+
+    // --- Output: to the target, or into the innermost buffered element's recording
+
+    /** Passes on 2.1 mappings: on the root only those of the 2.0 root, which the writer declares itself */
+    private void emitMappings(List<String> mappings, boolean root, boolean dropXsi) throws SAXException {
+        for (int i = 0; i < mappings.size(); i += 2) {
+            String prefix = mappings.get(i);
+            String uri = mappings.get(i + 1);
+            if (root) {
+                if (uri.equals(ROOT_NAMESPACES.get(prefix))) {
+                    emit(new PrefixMapping(prefix, uri));
+                }
+            } else if (!(dropXsi && uri.equals(XSI))) {
+                emitMapping(prefix, uri);
+            }
+        }
+    }
+
+    private void emitMapping(String prefix, String uri) throws SAXException {
+        outputScope.add(prefix);
+        outputScope.add(uri);
+        emit(new PrefixMapping(prefix, uri));
+    }
+
+    private void emitStart(String uri, String localName, String qName, Attributes attributes) throws SAXException {
+        if (recording == null) {
+            target.startElement(uri, localName, qName, attributes);
+        } else {
+            // The marshaller reuses its Attributes
+            Attributes copy = attributes.getLength() == 0 ? NO_ATTRIBUTES : new AttributesImpl(attributes);
+            recording.current.add(new Start(uri, localName, qName, copy));
+        }
+    }
+
+    private void emitEnd(String uri, String localName, String qName) throws SAXException {
+        if (recording == null) {
+            target.endElement(uri, localName, qName);
+        } else {
+            recording.current.add(new End(uri, localName, qName));
+        }
+    }
+
+    private void emit(Event event) throws SAXException {
+        if (recording == null) {
+            event.send(target);
+        } else {
+            recording.current.add(event);
+        }
+    }
+
+    private void emitText(char[] ch, int start, int length) throws SAXException {
+        if (recording == null) {
+            target.characters(ch, start, length);
+        } else {
+            recording.current.add(new Text(Arrays.copyOfRange(ch, start, start + length)));
+        }
+    }
+
+    private void emitText(String value) throws SAXException {
+        char[] chars = value.toCharArray();
+        emitText(chars, 0, chars.length);
+    }
+}
