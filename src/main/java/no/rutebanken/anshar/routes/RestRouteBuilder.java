@@ -22,6 +22,7 @@ import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.UnmarshalException;
 import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20XmlWriter;
 import no.rutebanken.anshar.routes.siri.helpers.SiriVersionConverter;
 import org.apache.camel.Exchange;
 import org.apache.camel.InvalidPayloadException;
@@ -51,6 +52,8 @@ import uk.org.siri.siri21.VehicleModesEnumeration;
 import javax.xml.stream.XMLStreamException;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.util.HashMap;
@@ -515,12 +518,29 @@ public class RestRouteBuilder extends RouteBuilder {
             if (siri21Version) {
                 SiriXml.toXml(response, null, out.getOutputStream());
             } else {
-                org.rutebanken.siri20.util.SiriXml.toXml(
-                        downgradeSiriVersion(response),
-                        null,
-                        out.getOutputStream()
-                );
+                writeSiri20Xml(response, out.getOutputStream(), Siri20XmlWriter.Mode.STREAM, configuration.isSiri20SingleMarshalEnabled());
             }
+        }
+    }
+
+    /**
+     * The one place that chooses how SIRI 2.0 XML is written. With {@code singleMarshal} the 2.1 object is marshalled
+     * once through the 2.0 filter; without it, it is downgraded to a 2.0 object and marshalled, as before. Both give
+     * the same bytes: {@link Siri20XmlWriter.Mode#STREAM} as {@code SiriXml.toXml(siri, null, out)}, and
+     * {@link Siri20XmlWriter.Mode#STRING} as {@code SiriXml.toXml(siri).getBytes(UTF_8)}.
+     * <p>
+     * With {@code singleMarshal} the output is streamed to {@code out} while the object is marshalled, in either mode:
+     * a failure part-way through - including for an input that the path without it also rejects, which that path may
+     * reject before writing anything - leaves a truncated body already written to {@code out}. A caller that must not
+     * send a partial body has to write to a buffer first.
+     */
+    public static void writeSiri20Xml(Siri siri, OutputStream out, Siri20XmlWriter.Mode mode, boolean singleMarshal) throws JAXBException, IOException, XMLStreamException {
+        if (singleMarshal) {
+            SiriVersionConverter.writeSiri20Xml(siri, out, mode);
+        } else if (mode == Siri20XmlWriter.Mode.STREAM) {
+            org.rutebanken.siri20.util.SiriXml.toXml(downgradeSiriVersion(siri), null, out);
+        } else {
+            out.write(org.rutebanken.siri20.util.SiriXml.toXml(downgradeSiriVersion(siri)).getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -551,23 +571,7 @@ public class RestRouteBuilder extends RouteBuilder {
     public static uk.org.siri.siri20.Siri downgradeSiriVersion(Siri response) throws JAXBException, XMLStreamException {
         uk.org.siri.siri20.Siri siri20Response;
         try {
-
-            if (containsTaxiJourneys(response)) {
-                // Only copy when something must be removed - the response may be shared, and must not be altered
-                Siri siri = SiriObjectFactory.deepCopy(response);
-                for (uk.org.siri.siri21.EstimatedTimetableDeliveryStructure delivery : siri.getServiceDelivery().getEstimatedTimetableDeliveries()) {
-                    if (delivery.getEstimatedJourneyVersionFrames() != null && !delivery.getEstimatedJourneyVersionFrames().isEmpty()) {
-                        for (EstimatedVersionFrameStructure frameStructure : delivery.getEstimatedJourneyVersionFrames()) {
-                            // Remove updates with taxi-mode - as it is not supported in SIRI 2.0
-                            frameStructure.getEstimatedVehicleJourneies().removeIf(
-                                    estimatedVehicleJourney ->
-                                            estimatedVehicleJourney.getVehicleModes().contains(VehicleModesEnumeration.TAXI)
-                            );
-                        }
-                    }
-                }
-                response = siri;
-            }
+            response = withoutTaxiJourneys(response);
 
             // Convert to a Siri 2.0 object without building the XML text
             siri20Response = SiriVersionConverter.toSiri20(response);
@@ -623,6 +627,28 @@ public class RestRouteBuilder extends RouteBuilder {
             }
         }
         return siri20Response;
+    }
+
+    /**
+     * The response without ET journeys in TAXI mode, which SIRI 2.0 does not support. The response may be shared and
+     * is not altered: it is copied only when there is something to remove, and returned as it is otherwise.
+     */
+    public static Siri withoutTaxiJourneys(Siri response) {
+        if (!containsTaxiJourneys(response)) {
+            return response;
+        }
+        Siri siri = SiriObjectFactory.deepCopy(response);
+        for (uk.org.siri.siri21.EstimatedTimetableDeliveryStructure delivery : siri.getServiceDelivery().getEstimatedTimetableDeliveries()) {
+            if (delivery.getEstimatedJourneyVersionFrames() != null && !delivery.getEstimatedJourneyVersionFrames().isEmpty()) {
+                for (EstimatedVersionFrameStructure frameStructure : delivery.getEstimatedJourneyVersionFrames()) {
+                    frameStructure.getEstimatedVehicleJourneies().removeIf(
+                            estimatedVehicleJourney ->
+                                    estimatedVehicleJourney.getVehicleModes().contains(VehicleModesEnumeration.TAXI)
+                    );
+                }
+            }
+        }
+        return siri;
     }
 
     private static boolean containsTaxiJourneys(Siri siri) {
