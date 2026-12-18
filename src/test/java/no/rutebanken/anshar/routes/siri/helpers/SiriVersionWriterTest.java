@@ -369,6 +369,17 @@ class SiriVersionWriterTest {
     }
 
     @Test
+    void whatTheReferenceCannotWriteFailsOnTheNewPathToo() throws Exception {
+        Siri siri = etDelivery(journey("TST:ServiceJourney:1", VehicleModesEnumeration.BUS));
+        siri.getServiceDelivery().getEstimatedTimetableDeliveries().get(0).getEstimatedJourneyVersionFrames().get(0)
+                .getEstimatedVehicleJourneies().get(0).getLineRef().setValue(null);   // a simple-content class without its value
+        for (Siri20XmlWriter.Mode mode : Siri20XmlWriter.Mode.values()) {
+            assertThrows(Exception.class, () -> reference(siri, mode), mode.name());
+            assertThrows(Exception.class, () -> write(siri, mode), mode.name());
+        }
+    }
+
+    @Test
     void inputIsNotModified() throws Exception {
         Siri siri = fixture(BNR);
         siri.getServiceDelivery().getEstimatedTimetableDeliveries().get(0).getEstimatedJourneyVersionFrames().get(0)
