@@ -407,7 +407,7 @@ final class Siri20Model {
     }
 
     /** Reads text as the 2.0 unmarshaller does, and prints the value as the 2.0 marshaller does */
-    private record TransducerRewrite(Transducer<Object> transducer, XmlAdapter<Object, Object> adapter, boolean trim,
+    record TransducerRewrite(Transducer<Object> transducer, XmlAdapter<Object, Object> adapter, boolean trim,
                                      boolean list) implements Rewrite {
 
         @Override
@@ -430,14 +430,26 @@ final class Siri20Model {
         }
 
         private String item(String text) {
+            Object value;
             try {
-                Object value = transducer.parse(trim ? WhiteSpaceProcessor.trim(text) : text);
+                value = transducer.parse(trim ? WhiteSpaceProcessor.trim(text) : text);
                 if (value != null && adapter != null) {
-                    value = adapter.marshal(adapter.unmarshal(value));
+                    value = adapter.unmarshal(value);
                 }
-                return value == null ? null : transducer.print(value).toString();
             } catch (Exception e) {
                 return null;   // the unmarshaller reports the error and leaves the property unset
+            }
+            if (value == null) {
+                return null;
+            }
+            // The marshaller does not drop a value it cannot print, so neither does this
+            try {
+                Object printable = adapter == null ? value : adapter.marshal(value);
+                return printable == null ? null : transducer.print(printable).toString();
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException("Cannot print the SIRI 2.0 value " + value, e);
             }
         }
     }

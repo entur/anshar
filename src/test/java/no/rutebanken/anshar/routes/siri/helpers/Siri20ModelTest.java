@@ -3,12 +3,14 @@ package no.rutebanken.anshar.routes.siri.helpers;
 import jakarta.xml.bind.JAXBContext;
 import jakarta.xml.bind.Marshaller;
 import jakarta.xml.bind.Unmarshaller;
+import jakarta.xml.bind.annotation.adapters.XmlAdapter;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.ClassRule;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Difference;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Difference.Kind;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.ElementRule;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.LeafRule;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Rewrite;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.TransducerRewrite;
 import org.entur.siri.adapter.ZonedDateTimeAdapter;
 import org.junit.jupiter.api.Test;
 
@@ -127,6 +129,31 @@ class Siri20ModelTest {
         assertEquals("a b", producerRef.value().rewrite().apply("  a   b  "));
         ClassRule delivery = rule(uk.org.siri.siri20.VehicleMonitoringDeliveryStructure.class);
         assertEquals("2.1", delivery.attributeRewrites().get(new QName("version")).apply(" 2.1  "));
+    }
+
+    @Test
+    void textThe20UnmarshallerCannotReadIsDropped() {
+        Rewrite time = rule(uk.org.siri.siri20.EstimatedCall.class).element(siri("AimedArrivalTime")).leaf().rewrite();
+        assertNull(time.apply("not a time"));
+    }
+
+    @Test
+    void failuresToPrintAreNotTurnedIntoDroppedValues() {
+        TransducerRewrite collapse = (TransducerRewrite) model.rootRule().element(siri("ServiceDelivery")).target()
+                .element(siri("ProducerRef")).target().value().rewrite();
+        XmlAdapter<Object, Object> failingMarshal = new XmlAdapter<>() {
+            @Override public Object unmarshal(Object v) { return v; }
+            @Override public Object marshal(Object v) throws Exception { throw new Exception("cannot marshal"); }
+        };
+        TransducerRewrite rewrite = new TransducerRewrite(collapse.transducer(), failingMarshal, false, false);
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> rewrite.apply("a"));
+        assertEquals("cannot marshal", e.getCause().getMessage());
+
+        XmlAdapter<Object, Object> unprintable = new XmlAdapter<>() {
+            @Override public Object unmarshal(Object v) { return v; }
+            @Override public Object marshal(Object v) { return new Object(); }   // the String transducer cannot print it
+        };
+        assertThrows(ClassCastException.class, () -> new TransducerRewrite(collapse.transducer(), unprintable, false, false).apply("a"));
     }
 
     @Test
