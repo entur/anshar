@@ -48,9 +48,11 @@ final class Siri20Filter implements ContentHandler {
     private static final String VERSION = "2.0";
     private static final QName VERSION_ATTRIBUTE = new QName("", "version");
     private static final Class<?> SERVICE_DELIVERY = uk.org.siri.siri20.ServiceDelivery.class;
-    private static final Class<?> SX_DELIVERY = uk.org.siri.siri20.SituationExchangeDeliveryStructure.class;
-    private static final Set<Class<?>> VERSIONED_DELIVERIES = Set.of(uk.org.siri.siri20.EstimatedTimetableDeliveryStructure.class,
-            uk.org.siri.siri20.VehicleMonitoringDeliveryStructure.class, SX_DELIVERY);
+    // The ServiceDelivery elements it walks: IncludedSituationExchangeDelivery, of the same type, is left as it is
+    private static final String SIRI = "http://www.siri.org.uk/siri";
+    private static final QName SX_DELIVERY = new QName(SIRI, "SituationExchangeDelivery");
+    private static final Set<QName> VERSIONED_DELIVERIES = Set.of(new QName(SIRI, "EstimatedTimetableDelivery"),
+            new QName(SIRI, "VehicleMonitoringDelivery"), SX_DELIVERY);
     private static final Class<?> SITUATION = uk.org.siri.siri20.PtSituationElement.class;
     private static final Class<?> ADVICE = uk.org.siri.siri20.PtAdviceStructure.class;
     private static final Set<String> ADVICE_CONTENT = Set.of("AdviceRef", "Details");
@@ -392,8 +394,8 @@ final class Siri20Filter implements ContentHandler {
             }
         }
         Class<?> siri20Class = rule.siri20Class();
-        boolean inServiceDelivery = parent != null && parent.rule.siri20Class() == SERVICE_DELIVERY;
-        boolean versioned = parent == null || (inServiceDelivery && VERSIONED_DELIVERIES.contains(siri20Class));
+        QName delivery = parent != null && parent.rule.siri20Class() == SERVICE_DELIVERY ? new QName(uri, localName) : null;
+        boolean versioned = parent == null || (delivery != null && VERSIONED_DELIVERIES.contains(delivery));
         Attributes attributes = attributes(rule, atts, dropXsiType ? xsiType : -1, versioned);
 
         Frame frame = push();
@@ -403,7 +405,7 @@ final class Siri20Filter implements ContentHandler {
         if (frame.text != null) {
             text.setLength(0);
         }
-        frame.inSxDelivery = parent != null && (parent.inSxDelivery || (inServiceDelivery && siri20Class == SX_DELIVERY));
+        frame.inSxDelivery = parent != null && (parent.inSxDelivery || SX_DELIVERY.equals(delivery));
         frame.inSituation = parent != null && (parent.inSituation || (parent.inSxDelivery && siri20Class == SITUATION));
         frame.outer = recording;
         if (rule.buffered()) {
@@ -411,9 +413,24 @@ final class Siri20Filter implements ContentHandler {
             recording = frame.recording;
         }
         emitMappings(pendingMappings, parent == null, dropXsiType);
+        if (xsiType >= 0 && !dropXsiType) {
+            declareXsi(atts.getQName(xsiType));
+        }
         frame.mappings.addAll(pendingMappings);
         pendingMappings.clear();
         emitStart(uri, localName, qName, attributes);
+    }
+
+    /**
+     * Declares the prefix of a kept {@code xsi:type} attribute where it is not in scope in the output, as the
+     * marshaller does: 2.1 may have declared it on an ancestor whose {@code xsi:type} 2.0 drops.
+     */
+    private void declareXsi(String attributeQName) throws SAXException {
+        int colon = attributeQName.indexOf(':');
+        String prefix = colon < 0 ? "" : attributeQName.substring(0, colon);
+        if (!XSI.equals(outputNamespace(prefix))) {
+            emitMapping(prefix, XSI);
+        }
     }
 
     /** A child of a buffered element starts: its events are kept apart, to be put in order at the parent's end */

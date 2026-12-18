@@ -19,11 +19,13 @@ import uk.org.siri.siri21.Extensions;
 import uk.org.siri.siri21.FramedVehicleJourneyRefStructure;
 import uk.org.siri.siri21.LineRef;
 import uk.org.siri.siri21.OccupancyEnumeration;
+import uk.org.siri.siri21.OperationalUnitRefStructure;
 import uk.org.siri.siri21.PtAdviceStructure;
 import uk.org.siri.siri21.PtConsequenceStructure;
 import uk.org.siri.siri21.PtConsequencesStructure;
 import uk.org.siri.siri21.PtSituationElement;
 import uk.org.siri.siri21.QuayRefStructure;
+import uk.org.siri.siri21.RelatedJourneyPartStructure;
 import uk.org.siri.siri21.RequestorRef;
 import uk.org.siri.siri21.ServiceDelivery;
 import uk.org.siri.siri21.Siri;
@@ -197,6 +199,14 @@ class SiriVersionWriterTest {
     }
 
     @Test
+    void includedSituationExchangeDeliveryIsNotPostProcessed() throws Exception {
+        // downgradeSiriVersion sets the version and removes empty Advice only in SituationExchangeDelivery
+        Siri siri = sxDelivery(situationWithEmptyAdvice());
+        siri.getServiceDelivery().getIncludedSituationExchangeDeliveries().add(sxDeliveryStructure(situationWithEmptyAdvice()));
+        assertSameAsReference(siri);
+    }
+
+    @Test
     void repeatedArrivalStopAssignmentKeepsTheLast() throws Exception {
         EstimatedVehicleJourney journey = journey("TST:ServiceJourney:1", VehicleModesEnumeration.BUS);
         EstimatedCall call = journey.getEstimatedCalls().getEstimatedCalls().get(0);
@@ -244,6 +254,21 @@ class SiriVersionWriterTest {
         VehicleOrientationRelativeToQuay unknown = new VehicleOrientationRelativeToQuay();   // a type only in 2.1
         unknown.setValue("Oslo S");
         call.getStopPointNames().add(unknown);
+        assertSameAsReference(etDelivery(journey));
+    }
+
+    @Test
+    void xsiTypeInsideADroppedXsiType() throws Exception {
+        // 2.1 declares xsi on the outer element, whose type only 2.1 has; 2.0 declares it on the inner one
+        OperationalUnitRefStructure operator = new OperationalUnitRefStructure();   // a type 2.0 has
+        operator.setValue("TST:Operator:1");
+        RelatedJourneyPartStructure part = new RelatedJourneyPartStructure();   // a type only in 2.1
+        part.setJourneyPartRef("TST:JourneyPart:1");
+        part.setOperatorRef(operator);
+        EstimatedVehicleJourney.JourneyParts parts = new EstimatedVehicleJourney.JourneyParts();
+        parts.getJourneyPartInfos().add(part);
+        EstimatedVehicleJourney journey = journey("TST:ServiceJourney:1", VehicleModesEnumeration.BUS);
+        journey.setJourneyParts(parts);
         assertSameAsReference(etDelivery(journey));
     }
 
