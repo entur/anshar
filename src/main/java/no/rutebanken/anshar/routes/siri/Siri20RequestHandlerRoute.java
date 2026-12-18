@@ -19,6 +19,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.xml.bind.JAXBException;
 import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.routes.RestRouteBuilder;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20XmlWriter;
 import no.rutebanken.anshar.routes.siri.handlers.OutboundIdMappingPolicy;
 import no.rutebanken.anshar.routes.siri.handlers.SiriHandler;
 import no.rutebanken.anshar.subscription.SubscriptionManager;
@@ -34,6 +35,7 @@ import org.springframework.stereotype.Service;
 import uk.org.siri.siri21.Siri;
 
 import javax.xml.stream.XMLStreamException;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -173,9 +175,7 @@ public class Siri20RequestHandlerRoute extends RestRouteBuilder {
                         if (siri21Version) {
                             p.getMessage().setBody(SiriXml.toXml(response));
                         } else {
-                            p.getMessage().setBody(org.rutebanken.siri20.util.SiriXml.toXml(
-                                    downgradeSiriVersion(response)
-                            ));
+                            setSiri20Body(p, response);
                         }
                     }
 
@@ -228,9 +228,7 @@ public class Siri20RequestHandlerRoute extends RestRouteBuilder {
                             if (siri21Version) {
                                 p.getMessage().setBody(SiriXml.toXml(response));
                             } else {
-                                p.getMessage().setBody(org.rutebanken.siri20.util.SiriXml.toXml(
-                                        downgradeSiriVersion(response)
-                                ));
+                                setSiri20Body(p, response);
                             }
                         }
                     })
@@ -278,9 +276,7 @@ public class Siri20RequestHandlerRoute extends RestRouteBuilder {
                     if (isSiri21Version) {
                         p.getMessage().setBody(SiriXml.toXml(response));
                     } else {
-                        p.getMessage().setBody(org.rutebanken.siri20.util.SiriXml.toXml(
-                                downgradeSiriVersion(response)
-                        ));
+                        setSiri20Body(p, response);
                     }
                 }
             })
@@ -297,5 +293,16 @@ public class Siri20RequestHandlerRoute extends RestRouteBuilder {
         inputStream.reset();
 
         return siri21Version;
+    }
+
+    /** Flag on: the SIRI 2.0 bytes written with one marshal. Flag off: the String body, as before. */
+    private void setSiri20Body(Exchange p, Siri response) throws Exception {
+        if (configuration.isSiri20SingleMarshalEnabled()) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            writeSiri20Xml(response, bytes, Siri20XmlWriter.Mode.STRING, true);
+            p.getMessage().setBody(bytes.toByteArray());
+        } else {
+            p.getMessage().setBody(org.rutebanken.siri20.util.SiriXml.toXml(downgradeSiriVersion(response)));
+        }
     }
 }

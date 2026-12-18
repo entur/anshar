@@ -40,9 +40,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * flushed or closed, as JAXB does. An {@link IOException} from {@code out} is thrown as a {@link SAXException} whose
  * cause it is.
  */
-final class Siri20XmlWriter implements ContentHandler {
+public final class Siri20XmlWriter implements ContentHandler {
 
-    enum Mode { STREAM, STRING }
+    public enum Mode { STREAM, STRING }
 
     private static final int BUFFER_SIZE = 8 * 1024;
     private static final String ROOT_TAG = "<Siri";

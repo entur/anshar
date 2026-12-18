@@ -22,6 +22,7 @@ import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.UnmarshalException;
 import no.rutebanken.anshar.config.AnsharConfiguration;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20XmlWriter;
 import no.rutebanken.anshar.routes.siri.helpers.SiriVersionConverter;
 import org.apache.camel.Exchange;
 import org.apache.camel.InvalidPayloadException;
@@ -51,6 +52,8 @@ import uk.org.siri.siri21.VehicleModesEnumeration;
 import javax.xml.stream.XMLStreamException;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.util.HashMap;
@@ -515,12 +518,24 @@ public class RestRouteBuilder extends RouteBuilder {
             if (siri21Version) {
                 SiriXml.toXml(response, null, out.getOutputStream());
             } else {
-                org.rutebanken.siri20.util.SiriXml.toXml(
-                        downgradeSiriVersion(response),
-                        null,
-                        out.getOutputStream()
-                );
+                writeSiri20Xml(response, out.getOutputStream(), Siri20XmlWriter.Mode.STREAM, configuration.isSiri20SingleMarshalEnabled());
             }
+        }
+    }
+
+    /**
+     * The one place that chooses how SIRI 2.0 XML is written. With {@code singleMarshal} the 2.1 object is marshalled
+     * once through the 2.0 filter; without it, it is downgraded to a 2.0 object and marshalled, as before. Both give
+     * the same bytes: {@link Siri20XmlWriter.Mode#STREAM} as {@code SiriXml.toXml(siri, null, out)}, and
+     * {@link Siri20XmlWriter.Mode#STRING} as {@code SiriXml.toXml(siri).getBytes(UTF_8)}.
+     */
+    public static void writeSiri20Xml(Siri siri, OutputStream out, Siri20XmlWriter.Mode mode, boolean singleMarshal) throws JAXBException, IOException, XMLStreamException {
+        if (singleMarshal) {
+            SiriVersionConverter.writeSiri20Xml(siri, out, mode);
+        } else if (mode == Siri20XmlWriter.Mode.STREAM) {
+            org.rutebanken.siri20.util.SiriXml.toXml(downgradeSiriVersion(siri), null, out);
+        } else {
+            out.write(org.rutebanken.siri20.util.SiriXml.toXml(downgradeSiriVersion(siri)).getBytes(StandardCharsets.UTF_8));
         }
     }
 

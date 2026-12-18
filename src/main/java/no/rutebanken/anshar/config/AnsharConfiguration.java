@@ -133,10 +133,17 @@ public class AnsharConfiguration {
     @Value("${anshar.application.mode:}")
     private List<AppMode> appModes;
 
+    @Value("${anshar.siri20.single-marshal.enabled:true}")
+    private boolean siri20SingleMarshalEnabled;
+
     @Value("${anshar.split.data.for.processing:false}")
     private Boolean splitDataForProcessing;
     @Value("${anshar.siri.et.future.update.hard.limit.duration:}")
     private Duration hardLimitForFutureUpdates;
+
+    public boolean isSiri20SingleMarshalEnabled() {
+        return siri20SingleMarshalEnabled;
+    }
 
     public String getHazelcastManagementUrl() {
         return hazelcastManagementUrl;

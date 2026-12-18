@@ -21,6 +21,8 @@ import jakarta.annotation.PreDestroy;
 import jakarta.xml.bind.JAXBException;
 import no.rutebanken.anshar.metrics.PrometheusMetricsService;
 import no.rutebanken.anshar.routes.siri.transformer.SiriValueTransformer;
+import no.rutebanken.anshar.routes.RestRouteBuilder;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20XmlWriter;
 import no.rutebanken.anshar.subscription.SubscriptionSetup;
 import org.apache.camel.http.base.HttpOperationFailedException;
 import org.entur.siri.validator.SiriValidator;
@@ -92,6 +94,9 @@ public class CamelRouteManager {
 
     @Value("${anshar.default.max.queue.size.per.outbound.subscription:1000}")
     private int maximumQueueSizePerOutboundSubscription;
+
+    @Value("${anshar.siri20.single-marshal.enabled:true}")
+    private boolean singleMarshal;
 
     @Value("${anshar.outbound.timeout.socket:15000}")
     private int requestTimeoutMillis;
@@ -821,7 +826,7 @@ public class CamelRouteManager {
         if (transformed.getServiceDelivery() == null) {
             siriContentType = "heartbeat";
         }
-        ChunkedBody body = serializeWithRetry(out -> serializeSiriObject(subscription.getSiriVersion(), transformed, out));
+        ChunkedBody body = serializeWithRetry(out -> serializeSiriObject(subscription.getSiriVersion(), transformed, out, singleMarshal));
 
         HttpRequest post = HttpRequest.newBuilder()
                 .uri(URI.create(subscription.getAddress()))
@@ -922,15 +927,11 @@ public class CamelRouteManager {
         return body;
     }
 
-    private static void serializeSiriObject(SiriValidator.Version version, Siri transformed, OutputStream out) throws JAXBException, IOException, XMLStreamException {
+    private static void serializeSiriObject(SiriValidator.Version version, Siri transformed, OutputStream out, boolean singleMarshal) throws JAXBException, IOException, XMLStreamException {
         if (version == SiriValidator.Version.VERSION_2_1) {
             SiriXml.toXml(transformed, null, out);
         } else {
-            org.rutebanken.siri20.util.SiriXml.toXml(
-                    downgradeSiriVersion(transformed),
-                    null,
-                    out
-            );
+            RestRouteBuilder.writeSiri20Xml(transformed, out, Siri20XmlWriter.Mode.STREAM, singleMarshal);
         }
     }
 
