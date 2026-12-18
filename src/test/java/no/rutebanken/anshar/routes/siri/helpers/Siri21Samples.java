@@ -2,6 +2,7 @@ package no.rutebanken.anshar.routes.siri.helpers;
 
 import jakarta.xml.bind.JAXBContext;
 import jakarta.xml.bind.JAXBElement;
+import jakarta.xml.bind.annotation.XmlSchema;
 import org.glassfish.jaxb.core.v2.model.core.EnumConstant;
 import org.glassfish.jaxb.runtime.v2.model.runtime.RuntimeAttributePropertyInfo;
 import org.glassfish.jaxb.runtime.v2.model.runtime.RuntimeClassInfo;
@@ -64,6 +65,7 @@ final class Siri21Samples {
     private static final ZonedDateTime TIME = ZonedDateTime.parse("2026-12-18T12:00:00+01:00");
     private static final String NOT_AN_ENUM_VALUE = "notAnEnumValue";
     private static final int FILLED_DEPTH = 2;
+    private static final int ANY_TYPE_VARIANTS = 5;
 
     private static final class Holder {
         static final Siri21Samples INSTANCE = new Siri21Samples();
@@ -72,8 +74,14 @@ final class Siri21Samples {
     private final RuntimeTypeInfoSet types21 = typeInfo(Siri.class);
     private final RuntimeTypeInfoSet types20 = typeInfo(uk.org.siri.siri20.Siri.class);
     private final Map<RuntimeClassInfo, List<RuntimeClassInfo>> subclasses = new HashMap<>();
+    // The 2.0 classes by XML identity (see xmlName)
     private final Map<String, RuntimeClassInfo> classes20 = new HashMap<>();
     private final Document document;
+    // The 2.1 classes with a type name, which xs:anyType content can hold with xsi:type, by XML name
+    private final List<RuntimeClassInfo> namedTypes;
+    // Beans for xs:anyType content: the first concrete named 2.1 type that 2.0 has, and the first that it does not
+    private final RuntimeClassInfo anyTypeBean20;
+    private final RuntimeClassInfo anyTypeBean21;
     private final List<Sample> samples = new ArrayList<>();
     private final List<Class<?>> uninstantiable = new ArrayList<>();
 
@@ -89,13 +97,21 @@ final class Siri21Samples {
         }
         subclasses.values().forEach(list -> list.sort(Comparator.comparing(c -> c.getClazz().getName())));
         for (RuntimeClassInfo info : types20.beans().values()) {
-            classes20.putIfAbsent(info.getClazz().getSimpleName(), info);
+            if (classes20.put(xmlName(info), info) != null) {
+                throw new IllegalStateException("Two 2.0 classes for " + xmlName(info));
+            }
         }
         try {
             document = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+        namedTypes = types21.beans().values().stream().<RuntimeClassInfo>map(c -> c)
+                .filter(c -> c.getTypeName() != null)
+                .sorted(Comparator.comparing(Siri21Samples::xmlName)).toList();
+        List<RuntimeClassInfo> concrete = namedTypes.stream().filter(c -> !c.isAbstract()).toList();
+        anyTypeBean20 = concrete.stream().filter(c -> classes20.containsKey(xmlName(c))).findFirst().orElseThrow();
+        anyTypeBean21 = concrete.stream().filter(c -> !classes20.containsKey(xmlName(c))).findFirst().orElseThrow();
         shortestPaths().forEach((type, path) -> {
             int variants = type.isAbstract() ? concreteTypes(type).size() : variants(type);
             if (variants == 0) {
@@ -120,16 +136,22 @@ final class Siri21Samples {
 
     /**
      * For every 2.1 class reachable from Siri, the shortest path to it, breadth first in property order. An abstract
-     * class is reached through an instance of a subclass, so paths do not go on from it.
+     * class is reached through an instance of a subclass, so paths do not go on from it. Any named type can be held
+     * in {@code xs:anyType} content: the classes only reachable that way come second, so the others keep their place.
      */
     private Map<RuntimeClassInfo, List<Step>> shortestPaths() {
         RuntimeClassInfo root = classInfo(Siri.class);
         Map<RuntimeClassInfo, List<Step>> paths = new LinkedHashMap<>();
         paths.put(root, List.of());
-        Deque<RuntimeClassInfo> queue = new ArrayDeque<>(List.of(root));
+        walk(paths, new ArrayDeque<>(List.of(root)), false);
+        walk(paths, new ArrayDeque<>(paths.keySet().stream().filter(c -> !c.isAbstract()).toList()), true);
+        return paths;
+    }
+
+    private void walk(Map<RuntimeClassInfo, List<Step>> paths, Deque<RuntimeClassInfo> queue, boolean throughAnyType) {
         while (!queue.isEmpty()) {
             RuntimeClassInfo owner = queue.poll();
-            for (Step step : steps(owner)) {
+            for (Step step : steps(owner, throughAnyType)) {
                 if (!paths.containsKey(step.type)) {
                     List<Step> path = new ArrayList<>(paths.get(owner));
                     path.add(step);
@@ -140,16 +162,17 @@ final class Siri21Samples {
                 }
             }
         }
-        return paths;
     }
 
-    private List<Step> steps(RuntimeClassInfo owner) {
+    private List<Step> steps(RuntimeClassInfo owner, boolean throughAnyType) {
         List<Step> steps = new ArrayList<>();
         for (RuntimePropertyInfo p : properties(owner)) {
             if (p instanceof RuntimeElementPropertyInfo e) {
                 for (RuntimeTypeRef ref : e.getTypes()) {
                     if (ref.getTarget() instanceof RuntimeClassInfo target) {
                         types(target).forEach(type -> steps.add(new Step(p, null, type)));
+                    } else if (throughAnyType && ref.getTarget() == types21.getAnyTypeInfo()) {
+                        namedTypes.forEach(type -> steps.add(new Step(p, null, type)));
                     }
                 }
             } else if (p instanceof RuntimeReferencePropertyInfo r) {
@@ -197,7 +220,9 @@ final class Siri21Samples {
         int variants = 1;
         for (RuntimePropertyInfo p : properties(type)) {
             for (Object target : targets(p)) {
-                if (target instanceof RuntimeEnumLeafInfo info) {
+                if (target == types21.getAnyTypeInfo()) {
+                    variants = Math.max(variants, ANY_TYPE_VARIANTS);
+                } else if (target instanceof RuntimeEnumLeafInfo info) {
                     variants = Math.max(variants, constants(info).size());
                 } else if (target instanceof RuntimeClassInfo info) {
                     variants = Math.max(variants, concreteTypes(info).size());
@@ -300,7 +325,7 @@ final class Siri21Samples {
     private Object content(RuntimeClassInfo owner, RuntimePropertyInfo p, RuntimeNonElement target, Class<?> adapted,
                            int depth, int variant, int item) {
         if (target == types21.getAnyTypeInfo()) {
-            return domElement(p.getName(), item);
+            return anyTypeContent(p, depth, variant, item);
         }
         if (target instanceof RuntimeClassInfo declared) {
             if (depth >= FILLED_DEPTH) {
@@ -316,6 +341,26 @@ final class Siri21Samples {
             return child;
         }
         return leaf(owner, p, target, adapted, variant, item);
+    }
+
+    /**
+     * {@code xs:anyType} content, one of {@link #ANY_TYPE_VARIANTS}: DOM, a string, a number (written with a built-in
+     * {@code xsi:type}), a bean of a type 2.0 has, and a bean of a type only 2.1 has (both written with {@code xsi:type})
+     */
+    private Object anyTypeContent(RuntimePropertyInfo p, int depth, int variant, int item) {
+        return switch (Math.floorMod(variant, ANY_TYPE_VARIANTS)) {
+            case 0 -> domElement(p.getName(), item);
+            case 1 -> "v-" + p.getName();
+            case 2 -> item + 1;
+            default -> {
+                RuntimeClassInfo type = Math.floorMod(variant, ANY_TYPE_VARIANTS) == 3 ? anyTypeBean20 : anyTypeBean21;
+                Object bean = newInstance(type);
+                if (depth < FILLED_DEPTH) {
+                    fill(bean, type, depth + 1, variant);
+                }
+                yield bean;
+            }
+        };
     }
 
     private Object leaf(RuntimeClassInfo owner, RuntimePropertyInfo p, RuntimeNonElement target, Class<?> adapted, int variant, int item) {
@@ -382,7 +427,7 @@ final class Siri21Samples {
 
     /** The lexical values of the 2.0 enum read at the same place, sorted, or {@code null} if 2.0 has no enum there */
     private List<String> enumIn20(RuntimeClassInfo owner21, RuntimePropertyInfo p21) {
-        RuntimeClassInfo owner20 = classes20.get(owner21.getClazz().getSimpleName());
+        RuntimeClassInfo owner20 = classes20.get(xmlName(owner21));
         if (owner20 == null) {
             return null;
         }
@@ -397,6 +442,19 @@ final class Siri21Samples {
             }
         }
         return null;
+    }
+
+    /**
+     * What a class is in XML, the same in both versions: its type name with namespace, or for an anonymous type its
+     * namespace and nested class name. 2.0 names some classes after the element (StopPointRef for StopPointRefStructure).
+     */
+    private static String xmlName(RuntimeClassInfo info) {
+        if (info.getTypeName() != null) {
+            return info.getTypeName().toString();
+        }
+        Class<?> type = info.getClazz();
+        String namespace = type.getPackage().getAnnotation(XmlSchema.class).namespace();
+        return "{" + namespace + "}" + type.getName().substring(type.getPackageName().length() + 1);
     }
 
     private static boolean sameXmlName(RuntimePropertyInfo p20, RuntimePropertyInfo p21) {
