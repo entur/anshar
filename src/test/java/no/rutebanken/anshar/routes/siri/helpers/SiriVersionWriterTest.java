@@ -200,6 +200,35 @@ class SiriVersionWriterTest {
     }
 
     @Test
+    void emptyAdviceInAnyTypeContentOfASituationIsKept() throws Exception {
+        // downgradeSiriVersion removes an empty Advice only in the consequences of the delivery's own situations
+        PtSituationElement situation = situationWithEmptyAdvice();
+        situation.setPublishingActions(actionsWithValue(situationWithEmptyAdvice().getConsequences().getConsequences().get(0)));
+        assertSameAsReference(sxDelivery(situation));
+    }
+
+    @Test
+    void emptyAdviceInAnSxDeliveryInAnyTypeContentIsKept() throws Exception {
+        ContextStructure context = new ContextStructure();
+        context.setActions(actionsWithValue(sxDeliveryStructure(situationWithEmptyAdvice())));
+        Siri siri = sxDelivery(situation());
+        siri.getServiceDelivery().getSituationExchangeDeliveries().get(0).setPtSituationContext(context);
+        assertSameAsReference(siri);
+    }
+
+    /** Actions with one PublishToWeb action whose ActionData holds {@code value} as xs:anyType content */
+    private static ActionsStructure actionsWithValue(Object value) {
+        ActionDataStructure data = new ActionDataStructure();
+        data.setName("name");
+        data.getValues().add(value);
+        PublishToWebAction action = new PublishToWebAction();
+        action.getActionDatas().add(data);
+        ActionsStructure actions = new ActionsStructure();
+        actions.getPublishToWebActions().add(action);
+        return actions;
+    }
+
+    @Test
     void elementsOnlyIn21AreDropped() throws Exception {
         EstimatedVehicleJourney journey = journey("TST:ServiceJourney:1", VehicleModesEnumeration.BUS);
         VehicleOccupancyStructure occupancy = new VehicleOccupancyStructure();

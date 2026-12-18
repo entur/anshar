@@ -48,14 +48,16 @@ final class Siri20Filter implements ContentHandler {
     // What downgradeSiriVersion does after converting
     private static final String VERSION = "2.0";
     private static final QName VERSION_ATTRIBUTE = new QName("", "version");
-    private static final Class<?> SERVICE_DELIVERY = uk.org.siri.siri20.ServiceDelivery.class;
-    // The ServiceDelivery elements it walks: IncludedSituationExchangeDelivery, of the same type, is left as it is
     private static final String SIRI = "http://www.siri.org.uk/siri";
     private static final QName SX_DELIVERY = new QName(SIRI, "SituationExchangeDelivery");
+    // The deliveries of the root's ServiceDelivery that it sets the version of: IncludedSituationExchangeDelivery, of
+    // the same type, is left as it is, and so is a ServiceDelivery in xs:anyType content
     private static final Set<QName> VERSIONED_DELIVERIES = Set.of(new QName(SIRI, "EstimatedTimetableDelivery"),
             new QName(SIRI, "VehicleMonitoringDelivery"), SX_DELIVERY);
-    private static final Class<?> SITUATION = uk.org.siri.siri20.PtSituationElement.class;
-    private static final Class<?> ADVICE = uk.org.siri.siri20.PtAdviceStructure.class;
+    // The only path, below the root, on which it removes an empty Advice: not an Advice in xs:anyType content
+    private static final List<QName> ADVICE_PATH = List.of(new QName(SIRI, "ServiceDelivery"), SX_DELIVERY,
+            new QName(SIRI, "Situations"), new QName(SIRI, "PtSituationElement"), new QName(SIRI, "Consequences"),
+            new QName(SIRI, "Consequence"), new QName(SIRI, "Advice"));
     private static final Set<String> ADVICE_CONTENT = Set.of("AdviceRef", "Details");
 
     /** An empty {@link Attributes} that cannot be changed, so it can be shared */
@@ -83,8 +85,8 @@ final class Siri20Filter implements ContentHandler {
         Recording recording;
         // Where events went before this element's recording
         Recording outer;
-        boolean inSxDelivery;
-        boolean inSituation;
+        // How many elements of ADVICE_PATH lead to this element from the root, which is 0; -1 when off that path
+        int pathStep;
         // The prefix mappings declared on this element in 2.1, as prefix, URI pairs
         final List<String> mappings = new ArrayList<>();
         // The size of the output scope before this element's declarations
@@ -515,6 +517,10 @@ final class Siri20Filter implements ContentHandler {
         emitStart(uri, localName, qName, attributes);
     }
 
+    private static int nextPathStep(int parentStep, QName name) {
+        return parentStep >= 0 && parentStep < ADVICE_PATH.size() && ADVICE_PATH.get(parentStep).equals(name) ? parentStep + 1 : -1;
+    }
+
     private void startClass(Frame parent, ClassRule declared, String uri, String localName, String qName, Attributes atts) throws SAXException {
         ClassRule rule = declared;
         int xsiType = atts.getIndex(XSI, "type");
@@ -527,9 +533,8 @@ final class Siri20Filter implements ContentHandler {
                 dropXsiType = true;   // a type 2.0 does not have: written as the declared type
             }
         }
-        Class<?> siri20Class = rule.siri20Class();
-        QName delivery = parent != null && parent.rule.siri20Class() == SERVICE_DELIVERY ? new QName(uri, localName) : null;
-        boolean versioned = parent == null || (delivery != null && VERSIONED_DELIVERIES.contains(delivery));
+        QName name = new QName(uri, localName);
+        boolean versioned = parent == null || (parent.pathStep == 1 && VERSIONED_DELIVERIES.contains(name));
         Attributes attributes = attributes(rule, atts, dropXsiType ? xsiType : -1, versioned);
 
         Frame frame = push();
@@ -539,8 +544,7 @@ final class Siri20Filter implements ContentHandler {
         if (frame.text != null) {
             text.setLength(0);
         }
-        frame.inSxDelivery = parent != null && (parent.inSxDelivery || SX_DELIVERY.equals(delivery));
-        frame.inSituation = parent != null && (parent.inSituation || (parent.inSxDelivery && siri20Class == SITUATION));
+        frame.pathStep = parent == null ? 0 : nextPathStep(parent.pathStep, name);
         frame.outer = recording;
         if (rule.buffered()) {
             frame.recording = new Recording();
@@ -599,7 +603,7 @@ final class Siri20Filter implements ContentHandler {
             hasAdviceContent |= ADVICE_CONTENT.contains(child.localName);
             kept.add(child);
         }
-        if (frame.rule.siri20Class() == ADVICE && frame.inSituation && !hasAdviceContent) {
+        if (frame.pathStep == ADVICE_PATH.size() && !hasAdviceContent) {
             return;   // downgradeSiriVersion removes an Advice left empty
         }
         kept = kept.reversed();
@@ -659,8 +663,7 @@ final class Siri20Filter implements ContentHandler {
         frame.text = null;
         frame.recording = null;
         frame.outer = null;
-        frame.inSxDelivery = false;
-        frame.inSituation = false;
+        frame.pathStep = -1;
         frame.mappings.clear();
         frame.attributes = NO_ATTRIBUTES;
         frame.outputMark = outputScope.size();

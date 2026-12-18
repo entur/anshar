@@ -25,6 +25,7 @@ import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static no.rutebanken.anshar.data.LocalCacheTestSupport.awaitCachedKey;
 import static no.rutebanken.anshar.routes.RestRouteBuilder.downgradeSiriVersion;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,6 +52,9 @@ public class Siri20ServiceResponseTest extends BaseHttpTest {
         flagBefore = configuration.isSiri20SingleMarshalEnabled();
         repo.clearAll();
         repo.add(dataSource, journey(ZonedDateTime.now().plusMinutes(30)));
+        // The responses are built from the local cache, which the Hazelcast entry listeners fill asynchronously
+        awaitCachedKey(repo, journey -> journey.getFramedVehicleJourneyRef() != null
+                && DATED_VEHICLE_JOURNEY_REF.equals(journey.getFramedVehicleJourneyRef().getDatedVehicleJourneyRef()));
     }
 
     @AfterEach
