@@ -296,7 +296,7 @@ public class Siri20RequestHandlerRoute extends RestRouteBuilder {
     }
 
     /** Flag on: the SIRI 2.0 bytes written with one marshal. Flag off: the String body, as before. */
-    private void setSiri20Body(Exchange p, Siri response) throws Exception {
+    private void setSiri20Body(Exchange p, Siri response) throws JAXBException, IOException, XMLStreamException {
         if (configuration.isSiri20SingleMarshalEnabled()) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             writeSiri20Xml(response, bytes, Siri20XmlWriter.Mode.STRING, true);

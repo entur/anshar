@@ -395,7 +395,7 @@ class SiriVersionWriterTest {
     }
 
     @Test
-    void whatTheReferenceCannotWriteFailsOnTheNewPathToo() throws Exception {
+    void whatTheReferenceCannotWriteFailsOnTheNewPathToo() {
         Siri siri = etDelivery(journey("TST:ServiceJourney:1", VehicleModesEnumeration.BUS));
         siri.getServiceDelivery().getEstimatedTimetableDeliveries().get(0).getEstimatedJourneyVersionFrames().get(0)
                 .getEstimatedVehicleJourneies().get(0).getLineRef().setValue(null);   // a simple-content class without its value

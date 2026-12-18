@@ -149,6 +149,14 @@ final class Siri20Model {
     private static final class Holder {
         static final Siri20Model INSTANCE = new Siri20Model(
                 context(uk.org.siri.siri20.Siri.class), context(uk.org.siri.siri21.Siri.class));
+
+        private static JAXBContext context(Class<?> type) {
+            try {
+                return JAXBContext.newInstance(type);
+            } catch (JAXBException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
     }
 
     private final RuntimeTypeInfoSet types20;
@@ -657,13 +665,5 @@ final class Siri20Model {
             throw new IllegalStateException("Cannot read the SIRI 2.0 root namespaces", e);
         }
         return namespaces;
-    }
-
-    private static JAXBContext context(Class<?> type) {
-        try {
-            return JAXBContext.newInstance(type);
-        } catch (JAXBException e) {
-            throw new ExceptionInInitializerError(e);
-        }
     }
 }

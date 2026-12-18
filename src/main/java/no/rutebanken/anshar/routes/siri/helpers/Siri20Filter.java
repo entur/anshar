@@ -58,7 +58,6 @@ final class Siri20Filter implements ContentHandler {
     private static final Class<?> ADVICE = uk.org.siri.siri20.PtAdviceStructure.class;
     private static final Set<String> ADVICE_CONTENT = Set.of("AdviceRef", "Details");
 
-    /** An element being written: a class ({@code rule} set) or a leaf ({@code rule} null) */
     /** An empty {@link Attributes} that cannot be changed, so it can be shared */
     private static final class NoAttributes implements Attributes {
         @Override public int getLength() { return 0; }
@@ -75,6 +74,7 @@ final class Siri20Filter implements ContentHandler {
         @Override public String getValue(String qName) { return null; }
     }
 
+    /** An element being written: a class ({@code rule} set) or a leaf ({@code rule} null) */
     private static final class Frame {
         ClassRule rule;
         // The rule for the text, when it is held to the end of the element; null when the text passes through

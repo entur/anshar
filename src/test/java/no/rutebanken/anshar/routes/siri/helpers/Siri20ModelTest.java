@@ -160,7 +160,8 @@ class Siri20ModelTest {
             @Override public Object unmarshal(Object v) { return v; }
             @Override public Object marshal(Object v) { return new Object(); }   // the String transducer cannot print it
         };
-        assertThrows(ClassCastException.class, () -> new TransducerRewrite(collapse.transducer(), unprintable, false, false).apply("a"));
+        TransducerRewrite unprintableRewrite = new TransducerRewrite(collapse.transducer(), unprintable, false, false);
+        assertThrows(ClassCastException.class, () -> unprintableRewrite.apply("a"));
     }
 
     @Test
