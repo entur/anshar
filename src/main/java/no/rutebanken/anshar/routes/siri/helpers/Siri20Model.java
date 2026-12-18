@@ -7,6 +7,7 @@ import org.glassfish.jaxb.core.v2.model.core.Adapter;
 import org.glassfish.jaxb.core.WhiteSpaceProcessor;
 import org.glassfish.jaxb.core.v2.model.core.EnumConstant;
 import org.glassfish.jaxb.core.v2.model.core.ID;
+import org.glassfish.jaxb.runtime.api.AccessorException;
 import org.glassfish.jaxb.runtime.v2.model.runtime.RuntimeAttributePropertyInfo;
 import org.glassfish.jaxb.runtime.v2.model.runtime.RuntimeBuiltinLeafInfo;
 import org.glassfish.jaxb.runtime.v2.model.runtime.RuntimeClassInfo;
@@ -29,6 +30,7 @@ import org.xml.sax.helpers.DefaultHandler;
 
 import javax.xml.datatype.XMLGregorianCalendar;
 import javax.xml.namespace.QName;
+import java.lang.reflect.Array;
 import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -60,14 +62,17 @@ final class Siri20Model {
      * @param elements          the child elements 2.0 knows, inherited ones included; see {@link #element(QName)}
      * @param attributes        the attributes 2.0 knows; others are dropped (unless {@code wildcard})
      * @param buffered          whether the children must be held to the end of the element: their 2.0 order differs
-     *                          from 2.1's, a single 2.0 element may repeat in 2.1, or the class is {@code PtAdviceStructure}
+     *                          from 2.1's, a single 2.0 element may repeat in 2.1, 2.0 writes an element 2.1 may leave
+     *                          out (see {@code alwaysWritten}), or the class is {@code PtAdviceStructure}
      * @param value             the rule for the text of a simple-content class, or {@code null} if it has no text value
      * @param attributeRewrites the rewrite for each known attribute whose text changes; attributes not here pass through
      * @param wildcard          the class takes any content ({@code xs:any}, an attribute wildcard or {@code xs:anyType}):
      *                          elements and attributes it does not list pass through unchanged with their subtree
+     * @param alwaysWritten     the elements 2.0 holds in a primitive field and 2.1 does not: the 2.0 marshaller writes
+     *                          them, with {@link ElementRule#absentText()}, when 2.1 left them out
      */
     record ClassRule(Class<?> siri20Class, Map<QName, ElementRule> elements, Set<QName> attributes, boolean buffered,
-                     LeafRule value, Map<QName, Rewrite> attributeRewrites, boolean wildcard) {
+                     LeafRule value, Map<QName, Rewrite> attributeRewrites, boolean wildcard, List<ElementRule> alwaysWritten) {
 
         /** The rule for a child element, or {@code null} for an element 2.0 drops with its subtree */
         ElementRule element(QName name) {
@@ -91,8 +96,12 @@ final class Siri20Model {
         }
     }
 
-    /** A child element: {@code order} is its position in the 2.0 element order; exactly one of target and leaf is set */
-    record ElementRule(QName name, int order, boolean collection, ClassRule target, LeafRule leaf) {
+    /**
+     * A child element: {@code order} is its position in the 2.0 element order; exactly one of target and leaf is set.
+     * {@code absentText} is the text 2.0 writes when 2.1 leaves the element out (the default of a primitive field), or
+     * {@code null} when 2.0 then leaves it out too.
+     */
+    record ElementRule(QName name, int order, boolean collection, ClassRule target, LeafRule leaf, String absentText) {
     }
 
     /** Text content: {@code enumValues} is {@code null} unless 2.0 has an enum here; {@code rewrite} is {@code null} when the text passes through */
@@ -106,11 +115,11 @@ final class Siri20Model {
     }
 
     record Difference(Kind kind, Class<?> siri20Class, String detail) {
-        enum Kind { UNKNOWN_ELEMENT, UNKNOWN_ATTRIBUTE, SINGLE_IN_20, ORDER, ENUM_VALUES, REWRITE, UNKNOWN_TYPE }
+        enum Kind { UNKNOWN_ELEMENT, UNKNOWN_ATTRIBUTE, SINGLE_IN_20, ORDER, ENUM_VALUES, REWRITE, UNKNOWN_TYPE, WRITTEN_WHEN_ABSENT }
     }
 
     /** The content of an {@code xs:anyType} element: the 2.0 unmarshaller keeps it as it is, so it passes through */
-    static final ClassRule ANY = new ClassRule(Object.class, Map.of(), Set.of(), false, null, Map.of(), true);
+    static final ClassRule ANY = new ClassRule(Object.class, Map.of(), Set.of(), false, null, Map.of(), true, List.of());
 
     /**
      * Adapted types whose round trip through the 2.0 adapter can change the text even with the same definition in 2.1:
@@ -237,17 +246,29 @@ final class Siri20Model {
             buffered |= compare(siri20Class, s20, s21);
         }
         addUnknownTypes(c20, c21);
+        checkPrimitiveAttributes(siri20Class, s20, s21);
+        Map<QName, String> absentTexts = new HashMap<>();
+        for (ElementShape e20 : s20.elements.values()) {
+            if (writtenWhenAbsent(siri20Class, e20, s21 == null ? null : s21.elements.get(e20.name))) {
+                absentTexts.put(e20.name, defaultText(siri20Class, e20));
+            }
+        }
 
         Map<QName, ElementRule> elements = new HashMap<>();
+        List<ElementRule> alwaysWritten = new ArrayList<>();
         ClassRule rule = new ClassRule(siri20Class, Collections.unmodifiableMap(elements),
-                Collections.unmodifiableSet(s20.attributes.keySet()), buffered, value,
-                Collections.unmodifiableMap(attributeRewrites), s20.wildcard);
+                Collections.unmodifiableSet(s20.attributes.keySet()), buffered || !absentTexts.isEmpty(), value,
+                Collections.unmodifiableMap(attributeRewrites), s20.wildcard, Collections.unmodifiableList(alwaysWritten));
         rules.put(key, rule);
         // Targets are built afterwards, as the model has cycles
         pending.add(() -> {
             for (ElementShape e20 : s20.elements.values()) {
                 ElementShape e21 = s21 == null ? null : s21.elements.get(e20.name);
-                elements.put(e20.name, elementRule(siri20Class, e20, e21));
+                ElementRule element = elementRule(siri20Class, e20, e21, absentTexts.get(e20.name));
+                elements.put(e20.name, element);
+                if (element.absentText() != null) {
+                    alwaysWritten.add(element);
+                }
             }
             for (RuntimeClassInfo sub20 : subclasses20.getOrDefault(c20, List.of())) {
                 xsiTypes.computeIfAbsent(sub20.getTypeName(), name -> rule(sub20, namedTypes21.get(name)));
@@ -256,17 +277,53 @@ final class Siri20Model {
         return rule;
     }
 
-    private ElementRule elementRule(Class<?> siri20Class, ElementShape e20, ElementShape e21) {
+    private ElementRule elementRule(Class<?> siri20Class, ElementShape e20, ElementShape e21, String absentText) {
         if (e20.target == types20.getAnyTypeInfo()) {
-            return new ElementRule(e20.name, e20.order, e20.collection, ANY, null);
+            return new ElementRule(e20.name, e20.order, e20.collection, ANY, null, null);
         }
         if (e20.target instanceof RuntimeClassInfo c20) {
             RuntimeClassInfo c21 = e21 != null && e21.target instanceof RuntimeClassInfo c ? c : null;
-            return new ElementRule(e20.name, e20.order, e20.collection, rule(c20, c21), null);
+            return new ElementRule(e20.name, e20.order, e20.collection, rule(c20, c21), null, null);
         }
         LeafRule leaf = leaf(siri20Class, e20.name.getLocalPart(), e20.property, e20.ref,
                 e21 == null ? null : e21.property, e21 == null ? null : e21.ref);
-        return new ElementRule(e20.name, e20.order, e20.collection, null, leaf);
+        return new ElementRule(e20.name, e20.order, e20.collection, null, leaf, absentText);
+    }
+
+    /**
+     * Whether 2.0 writes the element even when 2.1 left it out: the marshaller always writes a primitive field, and
+     * the unmarshaller leaves its default in place. Records the difference.
+     */
+    private boolean writtenWhenAbsent(Class<?> siri20Class, ElementShape e20, ElementShape e21) {
+        boolean written = isPrimitive(e20.property) && (e21 == null || !isPrimitive(e21.property));
+        if (written) {
+            differences.add(new Difference(Difference.Kind.WRITTEN_WHEN_ABSENT, siri20Class, e20.name.getLocalPart()));
+        }
+        return written;
+    }
+
+    /** The text the 2.0 marshaller writes for a primitive field left at its default */
+    private static String defaultText(Class<?> siri20Class, ElementShape e20) {
+        Object defaultValue = Array.get(Array.newInstance((Class<?>) e20.property.getRawType(), 1), 0);
+        try {
+            return transducer(siri20Class, e20.property, e20.target).print(defaultValue).toString();
+        } catch (AccessorException e) {
+            throw new IllegalStateException("Cannot print the default of " + siri20Class.getName() + "." + e20.property.getName(), e);
+        }
+    }
+
+    /** 2.0 would write a primitive attribute 2.1 may leave out; no class has one, so the filter does not handle it */
+    private static void checkPrimitiveAttributes(Class<?> siri20Class, Shape s20, Shape s21) {
+        for (Map.Entry<QName, RuntimeAttributePropertyInfo> a20 : s20.attributes.entrySet()) {
+            RuntimeAttributePropertyInfo a21 = s21 == null ? null : s21.attributes.get(a20.getKey());
+            if (isPrimitive(a20.getValue()) && (a21 == null || !isPrimitive(a21))) {
+                throw new IllegalStateException("Siri20Model does not handle the primitive attribute " + siri20Class.getName() + "." + a20.getValue().getName());
+            }
+        }
+    }
+
+    private static boolean isPrimitive(RuntimePropertyInfo p) {
+        return p.getRawType() instanceof Class<?> type && type.isPrimitive();
     }
 
     /** Records the differences between a 2.0 class and its 2.1 counterpart; returns whether the class needs buffering */

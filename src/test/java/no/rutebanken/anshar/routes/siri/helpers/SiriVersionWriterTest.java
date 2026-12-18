@@ -8,6 +8,7 @@ import uk.org.siri.siri21.AdviceTypeEnumeration;
 import uk.org.siri.siri21.AlertCauseEnumeration;
 import uk.org.siri.siri21.CheckStatusRequestStructure;
 import uk.org.siri.siri21.DataFrameRefStructure;
+import uk.org.siri.siri21.DataReceivedResponseStructure;
 import uk.org.siri.siri21.DatedVehicleJourneyIndirectRefStructure;
 import uk.org.siri.siri21.DatedVehicleJourneyRef;
 import uk.org.siri.siri21.DefaultedTextStructure;
@@ -33,6 +34,8 @@ import uk.org.siri.siri21.SituationExchangeDeliveryStructure;
 import uk.org.siri.siri21.SituationNumber;
 import uk.org.siri.siri21.StopAssignmentStructure;
 import uk.org.siri.siri21.StopPointRefStructure;
+import uk.org.siri.siri21.TerminateSubscriptionResponseStructure;
+import uk.org.siri.siri21.TerminationResponseStatusStructure;
 import uk.org.siri.siri21.VehicleActivityStructure;
 import uk.org.siri.siri21.VehicleModesEnumeration;
 import uk.org.siri.siri21.VehicleMonitoringDeliveryStructure;
@@ -270,6 +273,24 @@ class SiriVersionWriterTest {
         EstimatedVehicleJourney journey = journey("TST:ServiceJourney:1", VehicleModesEnumeration.BUS);
         journey.setJourneyParts(parts);
         assertSameAsReference(etDelivery(journey));
+    }
+
+    @Test
+    void elementsPrimitiveIn20AreAlwaysWritten() throws Exception {
+        // 2.0 holds them in primitive fields, so it writes them with the field's default when 2.1 has none
+        Siri acknowledgement = new Siri();
+        DataReceivedResponseStructure received = new DataReceivedResponseStructure();
+        received.setResponseTimestamp(NOW);
+        acknowledgement.setDataReceivedAcknowledgement(received);
+        assertSameAsReference(acknowledgement);
+
+        Siri terminated = new Siri();
+        TerminationResponseStatusStructure status = new TerminationResponseStatusStructure();
+        status.setResponseTimestamp(NOW);
+        TerminateSubscriptionResponseStructure response = new TerminateSubscriptionResponseStructure();
+        response.getTerminationResponseStatuses().add(status);
+        terminated.setTerminateSubscriptionResponse(response);
+        assertSameAsReference(terminated);
     }
 
     @Test

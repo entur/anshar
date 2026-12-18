@@ -26,7 +26,8 @@ import java.util.Set;
  * after {@code RestRouteBuilder.downgradeSiriVersion}, that is after the 2.0 unmarshaller has read it. Following
  * {@link Siri20Model}, it drops what 2.0 does not have (elements with their subtree, attributes, enum values),
  * rewrites text that 2.0 reads and prints differently, and puts the children of a buffered class in 2.0 order,
- * keeping the last of a repeated single element. Content of a class that takes any content (such as
+ * keeping the last of a repeated single element, and adding the elements 2.0 always writes (primitive fields) where
+ * 2.1 left them out. Content of a class that takes any content (such as
  * {@code Extensions}) passes through unchanged.
  * <p>
  * It also does what {@code downgradeSiriVersion} does after converting: {@code version="2.0"} on {@code Siri} and on
@@ -463,6 +464,14 @@ final class Siri20Filter implements ContentHandler {
             return;   // downgradeSiriVersion removes an Advice left empty
         }
         kept = kept.reversed();
+        if (!frame.rule.alwaysWritten().isEmpty()) {
+            kept = new ArrayList<>(kept);
+            for (ElementRule element : frame.rule.alwaysWritten()) {
+                if (!singles.get(element.order())) {
+                    kept.add(absentChild(element));
+                }
+            }
+        }
         kept.sort(Comparator.comparingInt(Child::order));   // stable: collections keep their order
         for (Event event : frame.recording.head) {
             emit(event);
@@ -473,6 +482,28 @@ final class Siri20Filter implements ContentHandler {
             }
         }
         emit(end);
+    }
+
+    /** An element 2.1 left out and 2.0 writes anyway, with its default */
+    private Child absentChild(ElementRule element) {
+        QName name = element.name();
+        String prefix = prefix(name.getNamespaceURI());
+        String qName = prefix.isEmpty() ? name.getLocalPart() : prefix + ':' + name.getLocalPart();
+        return new Child(element.order(), false, name.getLocalPart(), List.of(
+                new Start(name.getNamespaceURI(), name.getLocalPart(), qName, NO_ATTRIBUTES),
+                new Text(element.absentText().toCharArray()),
+                new End(name.getNamespaceURI(), name.getLocalPart(), qName)));
+    }
+
+    /** The prefix bound to a namespace in the output */
+    private String prefix(String namespace) {
+        for (int i = outputScope.size() - 2; i >= 0; i -= 2) {
+            String prefix = outputScope.get(i);
+            if (outputScope.get(i + 1).equals(namespace) && namespace.equals(outputNamespace(prefix))) {
+                return prefix;
+            }
+        }
+        throw new IllegalStateException("No prefix for " + namespace);
     }
 
     private Frame push() {
