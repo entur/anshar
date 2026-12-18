@@ -1,6 +1,5 @@
 package no.rutebanken.anshar.routes.siri.helpers;
 
-import jakarta.xml.bind.annotation.XmlType;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Difference;
 import no.rutebanken.anshar.routes.siri.helpers.Siri21Samples.Sample;
 import org.junit.jupiter.api.Test;
@@ -42,18 +41,14 @@ class SiriVersionWriterGeneratedTest {
 
     @Test
     void everyDifferenceIsCovered() {
-        Set<String> populated = Siri21Samples.all().stream().flatMap(s -> names(s.populated()).stream()).collect(toSet());
+        // By XML name: 2.0 names some classes after the element (StopPointRef for StopPointRefStructure)
+        Set<String> populated = Siri21Samples.all().stream().map(s -> Siri21Samples.xmlName(s.populated())).collect(toSet());
         // No 2.1 data holds these, so their differences never reach the filter
-        Set<String> uninstantiable = Siri21Samples.uninstantiable().stream().flatMap(c -> names(c).stream()).collect(toSet());
+        Set<String> uninstantiable = Siri21Samples.uninstantiable().stream().map(Siri21Samples::xmlName).collect(toSet());
         List<Difference> uncovered = Siri20Model.get().differences().stream()
-                .filter(d -> names(d.siri20Class()).stream().noneMatch(n -> populated.contains(n) || uninstantiable.contains(n))).toList();
+                .filter(d -> !populated.contains(Siri21Samples.xmlName(d.siri20Class())) && !uninstantiable.contains(Siri21Samples.xmlName(d.siri20Class())))
+                .toList();
         assertEquals(List.of(), uncovered);
-    }
-
-    /** A class's simple name, and its XML type name: 2.0 names some classes after the element, 2.1 after the type */
-    private static List<String> names(Class<?> type) {
-        XmlType xmlType = type.getAnnotation(XmlType.class);
-        return xmlType == null || xmlType.name().isEmpty() ? List.of(type.getSimpleName()) : List.of(type.getSimpleName(), xmlType.name());
     }
 
     private static boolean referenceThrows(Sample sample) {

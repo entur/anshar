@@ -39,6 +39,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Generated SIRI 2.1 data for every 2.1 class reachable from {@code Siri}: for each class, samples holding one instance
@@ -65,7 +67,7 @@ final class Siri21Samples {
     private static final ZonedDateTime TIME = ZonedDateTime.parse("2026-12-18T12:00:00+01:00");
     private static final String NOT_AN_ENUM_VALUE = "notAnEnumValue";
     private static final int FILLED_DEPTH = 2;
-    private static final int ANY_TYPE_VARIANTS = 5;
+    private static final int ANY_TYPE_VARIANTS = 7;
 
     private static final class Holder {
         static final Siri21Samples INSTANCE = new Siri21Samples();
@@ -82,6 +84,9 @@ final class Siri21Samples {
     // Beans for xs:anyType content: the first concrete named 2.1 type that 2.0 has, and the first that it does not
     private final RuntimeClassInfo anyTypeBean20;
     private final RuntimeClassInfo anyTypeBean21;
+    // Enum constants for xs:anyType content, of the first named 2.1 enum with values 2.0 lacks: one 2.0 has, one it lacks
+    private Object anyTypeEnum20;
+    private Object anyTypeEnum21;
     private final List<Sample> samples = new ArrayList<>();
     private final List<Class<?>> uninstantiable = new ArrayList<>();
 
@@ -112,6 +117,7 @@ final class Siri21Samples {
         List<RuntimeClassInfo> concrete = namedTypes.stream().filter(c -> !c.isAbstract()).toList();
         anyTypeBean20 = concrete.stream().filter(c -> classes20.containsKey(xmlName(c))).findFirst().orElseThrow();
         anyTypeBean21 = concrete.stream().filter(c -> !classes20.containsKey(xmlName(c))).findFirst().orElseThrow();
+        findAnyTypeEnumValues();
         shortestPaths().forEach((type, path) -> {
             int variants = type.isAbstract() ? concreteTypes(type).size() : variants(type);
             if (variants == 0) {
@@ -345,13 +351,16 @@ final class Siri21Samples {
 
     /**
      * {@code xs:anyType} content, one of {@link #ANY_TYPE_VARIANTS}: DOM, a string, a number (written with a built-in
-     * {@code xsi:type}), a bean of a type 2.0 has, and a bean of a type only 2.1 has (both written with {@code xsi:type})
+     * {@code xsi:type}), a bean of a type 2.0 has, a bean of a type only 2.1 has, and an enum value 2.0 has and one it
+     * lacks (all written with {@code xsi:type})
      */
     private Object anyTypeContent(RuntimePropertyInfo p, int depth, int variant, int item) {
         return switch (Math.floorMod(variant, ANY_TYPE_VARIANTS)) {
             case 0 -> domElement(p.getName(), item);
             case 1 -> "v-" + p.getName();
             case 2 -> item + 1;
+            case 5 -> anyTypeEnum20;
+            case 6 -> anyTypeEnum21;
             default -> {
                 RuntimeClassInfo type = Math.floorMod(variant, ANY_TYPE_VARIANTS) == 3 ? anyTypeBean20 : anyTypeBean21;
                 Object bean = newInstance(type);
@@ -366,13 +375,7 @@ final class Siri21Samples {
     private Object leaf(RuntimeClassInfo owner, RuntimePropertyInfo p, RuntimeNonElement target, Class<?> adapted, int variant, int item) {
         if (target instanceof RuntimeEnumLeafInfo info) {
             List<EnumConstant<?, ?>> constants = constants(info);
-            String name = constants.get(Math.floorMod(variant, constants.size())).getName();
-            for (Object constant : ((Class<?>) info.getClazz()).getEnumConstants()) {
-                if (((Enum<?>) constant).name().equals(name)) {
-                    return constant;
-                }
-            }
-            throw new IllegalStateException("No constant " + name + " in " + info.getClazz());
+            return enumConstant(info, constants.get(Math.floorMod(variant, constants.size())).getName());
         }
         Class<?> type = adapted != null ? adapted : (Class<?>) target.getType();
         int number = item + 1;
@@ -442,6 +445,47 @@ final class Siri21Samples {
             }
         }
         return null;
+    }
+
+    private void findAnyTypeEnumValues() {
+        Map<QName, Set<String>> enums20 = new HashMap<>();
+        for (RuntimeEnumLeafInfo enum20 : types20.enums().values()) {
+            if (enum20.getTypeName() != null) {
+                enums20.put(enum20.getTypeName(), constants(enum20).stream().map(EnumConstant::getLexicalValue).collect(Collectors.toSet()));
+            }
+        }
+        List<RuntimeEnumLeafInfo> enums21 = types21.enums().values().stream().<RuntimeEnumLeafInfo>map(e -> e)
+                .filter(e -> e.getTypeName() != null && enums20.containsKey(e.getTypeName()))
+                .sorted(Comparator.comparing(e -> e.getTypeName().toString())).toList();
+        for (RuntimeEnumLeafInfo enum21 : enums21) {
+            Set<String> values20 = enums20.get(enum21.getTypeName());
+            EnumConstant<?, ?> known = constants(enum21).stream().filter(c -> values20.contains(c.getLexicalValue())).findFirst().orElse(null);
+            EnumConstant<?, ?> only21 = constants(enum21).stream().filter(c -> !values20.contains(c.getLexicalValue())).findFirst().orElse(null);
+            if (known != null && only21 != null) {
+                anyTypeEnum20 = enumConstant(enum21, known.getName());
+                anyTypeEnum21 = enumConstant(enum21, only21.getName());
+                return;
+            }
+        }
+        throw new IllegalStateException("No 2.1 enum with values only in 2.1");
+    }
+
+    private static Object enumConstant(RuntimeEnumLeafInfo info, String name) {
+        for (Object constant : ((Class<?>) info.getClazz()).getEnumConstants()) {
+            if (((Enum<?>) constant).name().equals(name)) {
+                return constant;
+            }
+        }
+        throw new IllegalStateException("No constant " + name + " in " + info.getClazz());
+    }
+
+    /** {@link #xmlName(RuntimeClassInfo)} of a 2.0 or 2.1 class */
+    static String xmlName(Class<?> type) {
+        RuntimeClassInfo info = (RuntimeClassInfo) Holder.INSTANCE.types21.getClassInfo(type);
+        if (info == null) {
+            info = (RuntimeClassInfo) Holder.INSTANCE.types20.getClassInfo(type);
+        }
+        return xmlName(Objects.requireNonNull(info, type.getName()));
     }
 
     /**
