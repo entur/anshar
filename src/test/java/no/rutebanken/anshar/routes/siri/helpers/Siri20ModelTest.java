@@ -16,7 +16,13 @@ import org.junit.jupiter.api.Test;
 
 import javax.xml.namespace.QName;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -172,6 +178,45 @@ class Siri20ModelTest {
         // VehicleOrientationRelativeToQuay extends NaturalLanguageStringStructure only in 2.1
         assertNull(model.ruleForXsiType(siri("VehicleOrientationRelativeToQuay")));
         assertTrue(model.differences().contains(new Difference(Kind.UNKNOWN_TYPE, uk.org.siri.siri20.NaturalLanguageStringStructure.class, "VehicleOrientationRelativeToQuay")));
+    }
+
+    /**
+     * A buffered class is held whole until its end tag, so a delivery or frame that became buffered would hold a whole
+     * response in memory. Walks every class reached from the root and checks the root, every delivery and the frames
+     * that hold the ET journeys and the SX situations.
+     */
+    @Test
+    void noDeliveryOrFrameIsBuffered() {
+        Set<ClassRule> reached = new LinkedHashSet<>();
+        Deque<ClassRule> toVisit = new ArrayDeque<>(List.of(model.rootRule()));
+        while (!toVisit.isEmpty()) {
+            ClassRule rule = toVisit.poll();
+            if (reached.add(rule)) {
+                rule.elements().values().stream()
+                        .map(ElementRule::target)
+                        .filter(Objects::nonNull)
+                        .forEach(toVisit::add);
+            }
+        }
+
+        Set<Class<?>> frames = Set.of(uk.org.siri.siri20.EstimatedVersionFrameStructure.class,
+                uk.org.siri.siri20.SituationExchangeDeliveryStructure.Situations.class);
+        List<ClassRule> checked = reached.stream()
+                .filter(rule -> rule == model.rootRule()
+                        || rule.siri20Class().getSimpleName().contains("Delivery")
+                        || frames.contains(rule.siri20Class()))
+                .toList();
+        Set<Class<?>> checkedClasses = checked.stream().map(ClassRule::siri20Class).collect(Collectors.toSet());
+        for (Class<?> expected : List.of(uk.org.siri.siri20.ServiceDelivery.class,
+                uk.org.siri.siri20.EstimatedTimetableDeliveryStructure.class,
+                uk.org.siri.siri20.VehicleMonitoringDeliveryStructure.class,
+                uk.org.siri.siri20.SituationExchangeDeliveryStructure.class,
+                uk.org.siri.siri20.EstimatedVersionFrameStructure.class,
+                uk.org.siri.siri20.SituationExchangeDeliveryStructure.Situations.class)) {
+            assertTrue(checkedClasses.contains(expected), expected.getName() + " not reached from the root: " + checkedClasses);
+        }
+        List<String> buffered = checked.stream().filter(ClassRule::buffered).map(rule -> rule.siri20Class().getName()).toList();
+        assertEquals(List.of(), buffered, "Delivery or frame level classes are buffered");
     }
 
     @Test
