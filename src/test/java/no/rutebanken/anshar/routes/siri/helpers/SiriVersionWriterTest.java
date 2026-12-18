@@ -185,7 +185,8 @@ class SiriVersionWriterTest {
         line.setValue("TST:Line:1");
         VehicleOrientationRelativeToQuay only21 = new VehicleOrientationRelativeToQuay();   // a type 2.0 does not have
         only21.setValue("north");
-        data.getValues().addAll(List.of("a string", 42, text, line, only21));
+        // Enums: a value 2.0 has, and one only 2.1 has
+        data.getValues().addAll(List.of("a string", 42, text, line, only21, VehicleModesEnumeration.BUS, VehicleModesEnumeration.TAXI));
         PublishToWebAction action = new PublishToWebAction();
         action.getActionDatas().add(data);
         ActionsStructure actions = new ActionsStructure();

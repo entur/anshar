@@ -132,6 +132,8 @@ final class Siri20Model {
         enum Kind { UNKNOWN_ELEMENT, UNKNOWN_ATTRIBUTE, SINGLE_IN_20, ORDER, ENUM_VALUES, REWRITE, UNKNOWN_TYPE, WRITTEN_WHEN_ABSENT }
     }
 
+    private static final LeafRule PASS_THROUGH = new LeafRule(null, null, null);
+
     /** The content of an {@code xs:anyType} element: the 2.0 unmarshaller keeps it as it is, so it passes through */
     static final ClassRule ANY = new ClassRule(Object.class, Map.of(), Set.of(), false, null, Map.of(), true, List.of());
 
@@ -158,7 +160,7 @@ final class Siri20Model {
     private final Map<List<RuntimeClassInfo>, ClassRule> rules = new HashMap<>();
     private final Deque<Runnable> pending = new ArrayDeque<>();
     private final Map<QName, ClassRule> xsiTypes = new HashMap<>();
-    private final Set<QName> builtinTypes20 = new HashSet<>();
+    private final Map<QName, LeafRule> xsiLeafTypes = new HashMap<>();
     private final Set<Difference> differences = new LinkedHashSet<>();
     private final ClassRule rootRule;
     private final Map<String, String> rootNamespaces;
@@ -180,7 +182,14 @@ final class Siri20Model {
             }
         }
         for (RuntimeBuiltinLeafInfo builtin : types20.builtins().values()) {
-            builtinTypes20.addAll(Arrays.asList(builtin.getTypeNames()));
+            for (QName name : builtin.getTypeNames()) {
+                xsiLeafTypes.put(name, PASS_THROUGH);
+            }
+        }
+        for (RuntimeEnumLeafInfo enum20 : types20.enums().values()) {
+            if (enum20.getTypeName() != null) {
+                xsiLeafTypes.put(enum20.getTypeName(), new LeafRule(lexicalValues(enum20), null, null));
+            }
         }
         while (!pending.isEmpty()) {
             pending.poll().run();
@@ -205,11 +214,12 @@ final class Siri20Model {
     }
 
     /**
-     * Whether an {@code xsi:type} names a 2.0 built-in leaf type ({@code xs:string}, {@code xs:int}, …). Both versions
-     * use the same built-in types, so such a value reads and prints back to the same text.
+     * The rule for the text of a leaf whose {@code xsi:type} names a 2.0 enum or built-in type ({@code xs:string},
+     * {@code xs:int}, …), or {@code null} if it names neither. Both versions use the same built-in types, so such a
+     * value reads and prints back to the same text; an enum keeps only its 2.0 values.
      */
-    boolean isBuiltinType(QName typeName) {
-        return builtinTypes20.contains(typeName);
+    LeafRule ruleForXsiLeafType(QName typeName) {
+        return xsiLeafTypes.get(typeName);
     }
 
     /**

@@ -77,6 +77,8 @@ final class Siri20Filter implements ContentHandler {
         String uri;
         String localName;
         String qName;
+        // A held leaf's attributes: its xsi:type in xs:anyType content
+        Attributes attributes;
     }
 
     /** The events of a buffered element: its start, then each child's events, to be put in 2.0 order at its end */
@@ -211,7 +213,7 @@ final class Siri20Filter implements ContentHandler {
         }
         beginChild(parent, element.order(), element.collection(), localName);
         if (element.leaf() != null) {
-            startLeaf(element.leaf(), uri, localName, qName);
+            startLeaf(element.leaf(), uri, localName, qName, NO_ATTRIBUTES);
         } else if (element.target() == Siri20Model.ANY) {
             startAnyType(parent, uri, localName, qName, atts);
         } else {
@@ -235,8 +237,7 @@ final class Siri20Filter implements ContentHandler {
         String value = frame.text == null ? null : convert(frame.text, text.toString());
         if (frame.rule == null && frame.text != null) {
             if (value != null && value != Rewrite.NOT_READ) {
-                emitMappings(frame.mappings, false, false);
-                emitStart(frame.uri, frame.localName, frame.qName, NO_ATTRIBUTES);
+                emitLeafStart(frame.mappings, frame.uri, frame.localName, frame.qName, frame.attributes);
                 emitText(value);
                 emitEnd(uri, localName, qName);
             } else if (value == null && frames[depth - 1].recording != null) {
@@ -340,23 +341,18 @@ final class Siri20Filter implements ContentHandler {
         QName type = xsiType < 0 ? null : resolve(atts.getValue(xsiType));
         if (type != null && MODEL.ruleForXsiType(type) != null) {
             startClass(parent, Siri20Model.ANY, uri, localName, qName, atts);
-        } else if (type != null && MODEL.isBuiltinType(type)) {
-            startBuiltinLeaf(uri, localName, qName, atts, xsiType);
+        } else if (type != null && MODEL.ruleForXsiLeafType(type) != null) {
+            startTypedLeaf(MODEL.ruleForXsiLeafType(type), uri, localName, qName, atts, xsiType);
         } else {
             passThroughAnyType(uri, localName, qName, atts);
         }
     }
 
-    /** A built-in value in {@code xs:anyType} content: written with its {@code xsi:type}, the text unchanged */
-    private void startBuiltinLeaf(String uri, String localName, String qName, Attributes atts, int xsiType) throws SAXException {
-        Frame frame = push();
-        emitMappings(pendingMappings, false, false);
-        declareXsi(atts.getQName(xsiType));
-        frame.mappings.addAll(pendingMappings);
-        pendingMappings.clear();
+    /** A built-in or enum value in {@code xs:anyType} content: written with its {@code xsi:type} if 2.0 reads it */
+    private void startTypedLeaf(LeafRule leaf, String uri, String localName, String qName, Attributes atts, int xsiType) throws SAXException {
         AttributesImpl attributes = new AttributesImpl();
         attributes.addAttribute(XSI, "type", atts.getQName(xsiType), atts.getType(xsiType), atts.getValue(xsiType));
-        emitStart(uri, localName, qName, attributes);
+        startLeaf(leaf, uri, localName, qName, attributes);
     }
 
     /**
@@ -471,7 +467,8 @@ final class Siri20Filter implements ContentHandler {
         }
     }
 
-    private void startLeaf(LeafRule leaf, String uri, String localName, String qName) throws SAXException {
+    /** A leaf; {@code attributes} is {@code NO_ATTRIBUTES} (2.0 leaves have none) or an {@code xsi:type} in anyType content */
+    private void startLeaf(LeafRule leaf, String uri, String localName, String qName, Attributes attributes) throws SAXException {
         Frame frame = push();
         frame.text = leaf.rewrite() != null || leaf.enumValues() != null || leaf.emptyText() != null ? leaf : null;
         if (frame.text != null) {
@@ -480,12 +477,20 @@ final class Siri20Filter implements ContentHandler {
             frame.uri = uri;
             frame.localName = localName;
             frame.qName = qName;
+            frame.attributes = attributes;
         } else {
-            emitMappings(pendingMappings, false, false);
-            emitStart(uri, localName, qName, NO_ATTRIBUTES);   // 2.0 leaves have no attributes
+            emitLeafStart(pendingMappings, uri, localName, qName, attributes);
         }
         frame.mappings.addAll(pendingMappings);
         pendingMappings.clear();
+    }
+
+    private void emitLeafStart(List<String> mappings, String uri, String localName, String qName, Attributes attributes) throws SAXException {
+        emitMappings(mappings, false, false);
+        if (attributes.getLength() > 0) {
+            declareXsi(attributes.getQName(0));
+        }
+        emitStart(uri, localName, qName, attributes);
     }
 
     private void startClass(Frame parent, ClassRule declared, String uri, String localName, String qName, Attributes atts) throws SAXException {
@@ -635,6 +640,7 @@ final class Siri20Filter implements ContentHandler {
         frame.inSxDelivery = false;
         frame.inSituation = false;
         frame.mappings.clear();
+        frame.attributes = NO_ATTRIBUTES;
         frame.outputMark = outputScope.size();
         return frame;
     }
