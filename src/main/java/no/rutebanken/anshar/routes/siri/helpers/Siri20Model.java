@@ -29,6 +29,7 @@ import org.xml.sax.helpers.DefaultHandler;
 
 import javax.xml.datatype.XMLGregorianCalendar;
 import javax.xml.namespace.QName;
+import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,7 +53,19 @@ import java.util.Set;
  */
 final class Siri20Model {
 
-    /** What 2.0 knows about an element's content: a class, or {@link #ANY} for content kept as it is */
+    /**
+     * What 2.0 knows about an element's content: a 2.0 class, or {@link #ANY} for {@code xs:anyType} content.
+     *
+     * @param siri20Class       the 2.0 class ({@code Object} for {@link #ANY})
+     * @param elements          the child elements 2.0 knows, inherited ones included; see {@link #element(QName)}
+     * @param attributes        the attributes 2.0 knows; others are dropped (unless {@code wildcard})
+     * @param buffered          whether the children must be held to the end of the element: their 2.0 order differs
+     *                          from 2.1's, a single 2.0 element may repeat in 2.1, or the class is {@code PtAdviceStructure}
+     * @param value             the rule for the text of a simple-content class, or {@code null} if it has no text value
+     * @param attributeRewrites the rewrite for each known attribute whose text changes; attributes not here pass through
+     * @param wildcard          the class takes any content ({@code xs:any}, an attribute wildcard or {@code xs:anyType}):
+     *                          elements and attributes it does not list pass through unchanged with their subtree
+     */
     record ClassRule(Class<?> siri20Class, Map<QName, ElementRule> elements, Set<QName> attributes, boolean buffered,
                      LeafRule value, Map<QName, Rewrite> attributeRewrites, boolean wildcard) {
 
@@ -96,8 +109,14 @@ final class Siri20Model {
         enum Kind { UNKNOWN_ELEMENT, UNKNOWN_ATTRIBUTE, SINGLE_IN_20, ORDER, ENUM_VALUES, REWRITE, UNKNOWN_TYPE }
     }
 
-    /** The content of an {@code xs:anyType} element: the 2.0 unmarshaller keeps it as it is */
+    /** The content of an {@code xs:anyType} element: the 2.0 unmarshaller keeps it as it is, so it passes through */
     static final ClassRule ANY = new ClassRule(Object.class, Map.of(), Set.of(), false, null, Map.of(), true);
+
+    /**
+     * Adapted types whose round trip through the 2.0 adapter can change the text even with the same definition in 2.1:
+     * string adapters collapse or normalise white space, and date adapters move the time to the JVM's default zone.
+     */
+    private static final Set<Object> REWRITTEN_ADAPTER_TYPES = Set.of(String.class, ZonedDateTime.class);
 
     // The SIRI 2.0 delivery post-processing removes an Advice left empty, which needs the whole Advice seen first
     private static final Class<?> BUFFERED_FOR_EMPTY_ADVICE = uk.org.siri.siri20.PtAdviceStructure.class;
@@ -152,7 +171,10 @@ final class Siri20Model {
         return xsiTypes.get(typeName);
     }
 
-    /** Prefix to namespace URI, as the 2.0 marshaller declares them on the root element, in its order */
+    /**
+     * Prefix to namespace URI that the 2.0 marshaller declares on the root element, in the order of its SAX
+     * {@code startPrefixMapping} calls. JAXB's stream output declares them in another order.
+     */
     Map<String, String> rootNamespaces() {
         return rootNamespaces;
     }
@@ -307,8 +329,8 @@ final class Siri20Model {
 
     /**
      * The rule for text read through the 2.0 property {@code p20}. The text needs rewriting when 2.0 reads it with
-     * another definition than 2.1 wrote it with (type, adapter or list), or when 2.0 reads it through a string adapter
-     * (which collapses or normalises white space that 2.1 wrote as it is).
+     * another definition than 2.1 wrote it with (type, adapter or list), or when 2.0 reads it through an adapter whose
+     * round trip changes the text (see {@link #REWRITTEN_ADAPTER_TYPES}).
      */
     private LeafRule leaf(Class<?> siri20Class, String detail, RuntimePropertyInfo p20, RuntimeNonElementRef ref20,
                           RuntimePropertyInfo p21, RuntimeNonElementRef ref21) {
@@ -331,7 +353,7 @@ final class Siri20Model {
         boolean rewrite = list || list21 || p20.id() == ID.ID
                 || !sameType(t20, t21)
                 || !Objects.equals(adapterType(p20), adapterType(p21))
-                || (p20.getAdapter() != null && p20.getAdapter().customType == String.class);
+                || (p20.getAdapter() != null && REWRITTEN_ADAPTER_TYPES.contains(p20.getAdapter().customType));
         if (!rewrite) {
             return new LeafRule(enumValues, null);
         }

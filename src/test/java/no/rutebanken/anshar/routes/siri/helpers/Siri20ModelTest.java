@@ -8,9 +8,12 @@ import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Difference;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Difference.Kind;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.ElementRule;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.LeafRule;
+import no.rutebanken.anshar.routes.siri.helpers.Siri20Model.Rewrite;
+import org.entur.siri.adapter.ZonedDateTimeAdapter;
 import org.junit.jupiter.api.Test;
 
 import javax.xml.namespace.QName;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -81,8 +84,17 @@ class Siri20ModelTest {
     }
 
     @Test
-    void unchangedLeavesPassThrough() {
-        assertNull(rule(uk.org.siri.siri20.EstimatedCall.class).element(siri("AimedArrivalTime")).leaf().rewrite());
+    void leavesReadTheSameWayPassThrough() {
+        assertNull(rule(uk.org.siri.siri20.EstimatedCall.class).element(siri("Order")).leaf().rewrite());
+    }
+
+    @Test
+    void datesAreRewrittenAsThe20AdapterReadsAndPrintsThem() {
+        String text21 = "2026-12-18T12:00:00Z";
+        // The 2.0 adapter reads the time into the JVM's default zone, so compute the expected text the same way
+        String expected = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(ZonedDateTimeAdapter.parse(text21));
+        Rewrite rewrite = rule(uk.org.siri.siri20.EstimatedCall.class).element(siri("AimedArrivalTime")).leaf().rewrite();
+        assertEquals(expected, rewrite.apply(text21));
     }
 
     @Test
