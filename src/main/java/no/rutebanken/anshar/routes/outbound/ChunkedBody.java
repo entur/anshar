@@ -1,5 +1,10 @@
 package no.rutebanken.anshar.routes.outbound;
 
+import jakarta.xml.bind.JAXBException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.xml.stream.XMLStreamException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.http.HttpRequest;
@@ -20,6 +25,8 @@ import java.util.Objects;
  * truncated body with status 200.
  */
 public final class ChunkedBody extends OutputStream {
+
+    private static final Logger logger = LoggerFactory.getLogger(ChunkedBody.class);
 
     /** Well below G1's humongous threshold (half a region; 8 MB with the 16 MB regions in prd) */
     static final int CHUNK_SIZE = 256 * 1024;
@@ -86,6 +93,36 @@ public final class ChunkedBody extends OutputStream {
             chunks.add(Arrays.copyOf(current, position));
         }
         return chunks;
+    }
+
+    /** Writes a body, e.g. SIRI XML */
+    @FunctionalInterface
+    public interface BodyWriter {
+        void write(OutputStream out) throws JAXBException, IOException, XMLStreamException;
+    }
+
+    /**
+     * The body written by {@code writer}, retried once if it fails. Held in chunks rather than one growing array, and
+     * sent as is for each attempt, so a large delivery allocates no humongous objects.
+     */
+    public static ChunkedBody serializeWithRetry(BodyWriter writer) {
+        ChunkedBody body = new ChunkedBody();
+        try {
+            writer.write(body);
+        } catch (Exception e) {
+            // Errors such as OutOfMemoryError are not retried
+            logger.info("Failed to serialize SIRI-xml - retrying once, {}", e.toString());
+            // Whatever the failed attempt wrote is incomplete
+            body.reset();
+            try {
+                writer.write(body);
+            } catch (Exception ex) {
+                logger.warn("Retry failed to serialize SIRI-xml, {}", ex.toString());
+                throw new RuntimeException(e);
+            }
+            logger.info("Retry succeeded to serialize SIRI-xml");
+        }
+        return body;
     }
 
     /** Writes the body as written to {@code out}, chunk by chunk without copying */

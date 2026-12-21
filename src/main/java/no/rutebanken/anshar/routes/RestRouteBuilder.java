@@ -520,9 +520,10 @@ public class RestRouteBuilder extends RouteBuilder {
                 SiriXml.toXml(response, null, out.getOutputStream());
             } else if (configuration.isSiri20SingleMarshalEnabled()) {
                 // The single marshal writes while it reads the object: buffer it, so that a failure part way through
-                // is thrown before the response is committed instead of sending a truncated body with status 200
-                ChunkedBody body = new ChunkedBody();
-                writeSiri20Xml(response, body, Siri20XmlWriter.Mode.STREAM, true);
+                // is retried once, and otherwise thrown before the response is committed, instead of sending a
+                // truncated body with status 200
+                ChunkedBody body = ChunkedBody.serializeWithRetry(
+                        buffer -> writeSiri20Xml(response, buffer, Siri20XmlWriter.Mode.STREAM, true));
                 body.writeTo(out.getOutputStream());
             } else {
                 writeSiri20Xml(response, out.getOutputStream(), Siri20XmlWriter.Mode.STREAM, false);

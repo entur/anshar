@@ -830,7 +830,7 @@ public class CamelRouteManager {
         if (transformed.getServiceDelivery() == null) {
             siriContentType = "heartbeat";
         }
-        ChunkedBody body = serializeWithRetry(out -> serializeSiriObject(subscription.getSiriVersion(), transformed, out, configuration.isSiri20SingleMarshalEnabled()));
+        ChunkedBody body = ChunkedBody.serializeWithRetry(out -> serializeSiriObject(subscription.getSiriVersion(), transformed, out, configuration.isSiri20SingleMarshalEnabled()));
 
         HttpRequest post = HttpRequest.newBuilder()
                 .uri(URI.create(subscription.getAddress()))
@@ -899,36 +899,6 @@ public class CamelRouteManager {
         long uploadMillis = bodyBytes * 8 * 1000 / (minThroughputMbitPerSecond * 1_000_000);
         long maxMillis = Math.max(requestTimeoutMillis, maxSeconds * 1000);
         return Duration.ofMillis(Math.min(requestTimeoutMillis + uploadMillis, maxMillis));
-    }
-
-    /** Writes a push body */
-    @FunctionalInterface
-    interface BodyWriter {
-        void write(OutputStream out) throws JAXBException, IOException, XMLStreamException;
-    }
-
-    /**
-     * The body written by {@code writer}, retried once if it fails. Held in chunks rather than one growing array, and
-     * sent as is for each attempt, so a large delivery allocates no humongous objects.
-     */
-    static ChunkedBody serializeWithRetry(BodyWriter writer) {
-        ChunkedBody body = new ChunkedBody();
-        try {
-            writer.write(body);
-        } catch (Exception e) {
-            // Errors such as OutOfMemoryError are not retried
-            logger.info("Failed to serialize SIRI-xml - retrying once, {}", e.toString());
-            // Whatever the failed attempt wrote is incomplete
-            body.reset();
-            try {
-                writer.write(body);
-            } catch (Exception ex) {
-                logger.warn("Retry failed to serialize SIRI-xml, {}", ex.toString());
-                throw new RuntimeException(e);
-            }
-            logger.info("Retry succeeded to serialize SIRI-xml");
-        }
-        return body;
     }
 
     private static void serializeSiriObject(SiriValidator.Version version, Siri transformed, OutputStream out, boolean singleMarshal) throws JAXBException, IOException, XMLStreamException {
