@@ -1,5 +1,6 @@
 package no.rutebanken.anshar.routes.outbound;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.http.HttpRequest;
 import java.util.ArrayList;
@@ -14,8 +15,11 @@ import java.util.Objects;
  * <p>
  * The first chunk starts small and doubles up to {@link #CHUNK_SIZE}, so a heartbeat or a small delivery costs about
  * what it would in a {@code ByteArrayOutputStream}; only a body larger than that moves on to further full-size chunks.
+ * <p>
+ * Also holds a SIRI Lite response until it is complete, so that a failure while it is written is not sent as a
+ * truncated body with status 200.
  */
-final class ChunkedBody extends OutputStream {
+public final class ChunkedBody extends OutputStream {
 
     /** Well below G1's humongous threshold (half a region; 8 MB with the 16 MB regions in prd) */
     static final int CHUNK_SIZE = 256 * 1024;
@@ -82,6 +86,14 @@ final class ChunkedBody extends OutputStream {
             chunks.add(Arrays.copyOf(current, position));
         }
         return chunks;
+    }
+
+    /** Writes the body as written to {@code out}, chunk by chunk without copying */
+    public void writeTo(OutputStream out) throws IOException {
+        for (byte[] chunk : full) {
+            out.write(chunk);
+        }
+        out.write(current, 0, position);
     }
 
     /**

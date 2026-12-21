@@ -21,6 +21,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.UnmarshalException;
 import no.rutebanken.anshar.config.AnsharConfiguration;
+import no.rutebanken.anshar.routes.outbound.ChunkedBody;
 import no.rutebanken.anshar.routes.siri.helpers.SiriObjectFactory;
 import no.rutebanken.anshar.routes.siri.helpers.Siri20XmlWriter;
 import no.rutebanken.anshar.routes.siri.helpers.SiriVersionConverter;
@@ -517,8 +518,14 @@ public class RestRouteBuilder extends RouteBuilder {
             setContentType(p, out, MediaType.APPLICATION_XML);
             if (siri21Version) {
                 SiriXml.toXml(response, null, out.getOutputStream());
+            } else if (configuration.isSiri20SingleMarshalEnabled()) {
+                // The single marshal writes while it reads the object: buffer it, so that a failure part way through
+                // is thrown before the response is committed instead of sending a truncated body with status 200
+                ChunkedBody body = new ChunkedBody();
+                writeSiri20Xml(response, body, Siri20XmlWriter.Mode.STREAM, true);
+                body.writeTo(out.getOutputStream());
             } else {
-                writeSiri20Xml(response, out.getOutputStream(), Siri20XmlWriter.Mode.STREAM, configuration.isSiri20SingleMarshalEnabled());
+                writeSiri20Xml(response, out.getOutputStream(), Siri20XmlWriter.Mode.STREAM, false);
             }
         }
     }
