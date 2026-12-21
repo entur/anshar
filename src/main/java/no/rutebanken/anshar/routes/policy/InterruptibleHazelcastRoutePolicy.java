@@ -18,18 +18,39 @@ package no.rutebanken.anshar.routes.policy;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.core.HazelcastInstanceNotActiveException;
 import com.hazelcast.map.IMap;
-import org.apache.camel.component.hazelcast.policy.HazelcastRoutePolicy;
+import org.apache.camel.CamelContext;
+import org.apache.camel.CamelContextAware;
+import org.apache.camel.Route;
+import org.apache.camel.support.RoutePolicySupport;
 import org.apache.camel.util.StringHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-public class InterruptibleHazelcastRoutePolicy extends HazelcastRoutePolicy {
+/**
+ * Route policy that lets one member of the Hazelcast cluster lead a route, using a cluster lock.
+ * <p>
+ * Standalone rather than a subclass of Camel's {@code HazelcastRoutePolicy}: Camel 4.24 made that class take leadership
+ * only from its own lock thread, and its stop waits for a thread blocked in {@code tryLock}, which delays shutdown by
+ * the lock timeout for each route that this member does not lead. The consumers of the routes are left running on
+ * every member; routes check {@link #isLeader()} themselves.
+ */
+public class InterruptibleHazelcastRoutePolicy extends RoutePolicySupport implements CamelContextAware {
     private static final Logger LOGGER = LoggerFactory.getLogger(InterruptibleHazelcastRoutePolicy.class);
 
     private final HazelcastInstance instance;
+    private final AtomicBoolean leader = new AtomicBoolean();
+
+    private CamelContext camelContext;
+    private String lockMapName;
+    private String lockKey;
+    private String lockValue;
+    private final long tryLockTimeout = 10_000;
+    private final TimeUnit tryLockTimeoutUnit = TimeUnit.MILLISECONDS;
 
     private IMap<String, String> locks;
 
@@ -42,8 +63,15 @@ public class InterruptibleHazelcastRoutePolicy extends HazelcastRoutePolicy {
     private long run;
 
     public InterruptibleHazelcastRoutePolicy(HazelcastInstance instance) {
-        super(instance, false);
         this.instance = instance;
+    }
+
+    @Override
+    public void onInit(Route route) {
+        super.onInit(route);
+        if (camelContext == null) {
+            camelContext = route.getCamelContext();
+        }
     }
 
     @Override
@@ -119,8 +147,7 @@ public class InterruptibleHazelcastRoutePolicy extends HazelcastRoutePolicy {
                 if (locked) {
                     locks.put(getLockKey(), getLockValue());
                     // The service lock held by start() and stop() - leadership is taken entirely before or after
-                    // a stop. Holding runLock instead deadlocks: stop() holds the service lock while waiting for
-                    // runLock, and setLeader() needs the service lock to start the consumers.
+                    // a stop. Not runLock: stop() holds the service lock while it waits for runLock.
                     lock.lock();
                     try {
                         if (!isCurrentRun(workerRun)) {
@@ -187,5 +214,58 @@ public class InterruptibleHazelcastRoutePolicy extends HazelcastRoutePolicy {
         );
 
         return null;
+    }
+
+    public boolean isLeader() {
+        return leader.get();
+    }
+
+    protected void setLeader(boolean isLeader) {
+        if (leader.compareAndSet(!isLeader, isLeader)) {
+            LOGGER.info("Leadership {} (map={}, key={}, val={})", isLeader ? "taken" : "lost", lockMapName, lockKey,
+                    lockValue);
+        }
+    }
+
+    @Override
+    public CamelContext getCamelContext() {
+        return camelContext;
+    }
+
+    @Override
+    public void setCamelContext(CamelContext camelContext) {
+        this.camelContext = camelContext;
+    }
+
+    public String getLockMapName() {
+        return lockMapName;
+    }
+
+    public void setLockMapName(String lockMapName) {
+        this.lockMapName = lockMapName;
+    }
+
+    public String getLockKey() {
+        return lockKey;
+    }
+
+    public void setLockKey(String lockKey) {
+        this.lockKey = lockKey;
+    }
+
+    public String getLockValue() {
+        return lockValue;
+    }
+
+    public void setLockValue(String lockValue) {
+        this.lockValue = lockValue;
+    }
+
+    public long getTryLockTimeout() {
+        return tryLockTimeout;
+    }
+
+    public TimeUnit getTryLockTimeoutUnit() {
+        return tryLockTimeoutUnit;
     }
 }

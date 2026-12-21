@@ -27,7 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Verifies that stopping singleton route policies does not hold up shutdown while other members own the locks.
+ * Verifies leader election for singleton routes: stopping policies does not hold up shutdown while other members own
+ * the locks, and a leader can give up its leadership.
  */
 public class InterruptibleHazelcastRoutePolicyTest {
 
@@ -39,6 +40,7 @@ public class InterruptibleHazelcastRoutePolicyTest {
 
     private final CountDownLatch releaseLocks = new CountDownLatch(1);
     private Thread lockHolder;
+    private final List<RecordingPolicy> createdPolicies = new ArrayList<>();
 
     @BeforeEach
     public void setUp() {
@@ -60,6 +62,8 @@ public class InterruptibleHazelcastRoutePolicyTest {
 
     @AfterEach
     public void tearDown() throws InterruptedException {
+        // Stopped as Camel stops them with their routes - a running leader would hold up the CamelContext's stop
+        createdPolicies.forEach(RecordingPolicy::stop);
         releaseLocks.countDown();
         if (lockHolder != null) {
             lockHolder.join(5_000);
@@ -94,8 +98,8 @@ public class InterruptibleHazelcastRoutePolicyTest {
         policy.setLockMapName(LOCK_MAP);
         policy.setLockKey(key);
         policy.setLockValue("lockValue");
-        policy.setShouldStopConsumer(false);
         policy.setCamelContext(camelContext);
+        createdPolicies.add(policy);
         policy.start();
         return policy;
     }
@@ -181,7 +185,6 @@ public class InterruptibleHazelcastRoutePolicyTest {
         policy.setLockMapName(LOCK_MAP);
         policy.setLockKey(key);
         policy.setLockValue("lockValue");
-        policy.setShouldStopConsumer(false);
         policy.setCamelContext(camelContext);
 
         Thread stopper = new Thread(() -> {
@@ -202,6 +205,36 @@ public class InterruptibleHazelcastRoutePolicyTest {
 
         assertFalse(stopper.isAlive(), "stop() deadlocked with the worker taking leadership");
         awaitTrue(() -> !locks.isLocked(key), "lock released after stopping policy");
+    }
+
+    @Test
+    public void testReleasedLeadershipIsTakenByWaitingMember() throws Exception {
+        String key = "route-handover";
+        RecordingPolicy first = createPolicy(key);
+        awaitTrue(first::isLeader, "first policy becomes leader");
+        // The second policy plays the role of the same route on another member
+        RecordingPolicy second = createPolicy(key);
+        awaitTryLockAttempts(1);
+
+        first.releaseLeadership();
+
+        awaitTrue(second::isLeader, "waiting policy takes over the released leadership");
+        assertFalse(first.isLeader(), "released policy is no longer leader");
+        // The released policy competes for the lock again
+        awaitTryLockAttempts(1);
+    }
+
+    @Test
+    public void testReleasedLeadershipIsRetakenWithoutOtherMembers() throws Exception {
+        String key = "route-retake";
+        RecordingPolicy policy = createPolicy(key);
+        awaitTrue(policy::isLeader, "policy becomes leader");
+
+        policy.releaseLeadership();
+
+        awaitTrue(() -> policy.leadershipTaken.get() == 2, "policy takes leadership again");
+        assertTrue(policy.isLeader());
+        assertTrue(locks.isLocked(key), "lock held again");
     }
 
     private static void awaitBlocked(Thread thread) {
