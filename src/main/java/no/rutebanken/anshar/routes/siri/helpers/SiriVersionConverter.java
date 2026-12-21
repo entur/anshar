@@ -3,6 +3,7 @@ package no.rutebanken.anshar.routes.siri.helpers;
 import jakarta.xml.bind.JAXBContext;
 import jakarta.xml.bind.JAXBElement;
 import jakarta.xml.bind.JAXBException;
+import no.rutebanken.anshar.routes.RestRouteBuilder;
 import org.xml.sax.Attributes;
 import org.xml.sax.ContentHandler;
 import org.xml.sax.DTDHandler;
@@ -15,6 +16,8 @@ import org.xml.sax.XMLReader;
 import org.xml.sax.helpers.AttributesImpl;
 
 import javax.xml.transform.sax.SAXSource;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -42,6 +45,33 @@ public final class SiriVersionConverter {
             result = element.getValue();
         }
         return (uk.org.siri.siri20.Siri) result;
+    }
+
+    /**
+     * Writes the SIRI 2.0 XML for a SIRI 2.1 object with one marshal: the bytes the 2.0 marshaller writes for
+     * {@link RestRouteBuilder#downgradeSiriVersion} of it, to a stream ({@link Siri20XmlWriter.Mode#STREAM}) or to a
+     * {@code String} sent as UTF-8 ({@link Siri20XmlWriter.Mode#STRING}). The input is not changed; {@code out} is
+     * neither flushed nor closed.
+     * <p>
+     * The output is streamed: it is written to {@code out} while the object is marshalled, in both modes. A failure
+     * part-way through - including for an input that the 2.0 downgrade and marshal also reject - leaves a truncated
+     * body already written to {@code out}. A caller that must not send a partial body has to write to a buffer first.
+     * See docs/superpowers/specs/2026-12-18-siri20-single-marshal-filter-design.md.
+     *
+     * @throws IOException from {@code out}, for instance when the client has gone
+     */
+    public static void writeSiri20Xml(uk.org.siri.siri21.Siri siri, OutputStream out, Siri20XmlWriter.Mode mode) throws JAXBException, IOException {
+        try {
+            SIRI21.createMarshaller().marshal(RestRouteBuilder.withoutTaxiJourneys(siri), new Siri20Filter(new Siri20XmlWriter(out, mode)));
+        } catch (JAXBException e) {
+            // The writer's IOException arrives wrapped in a SAXException, wrapped in a MarshalException
+            for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof IOException io) {
+                    throw io;
+                }
+            }
+            throw e;
+        }
     }
 
     private static JAXBContext context(Class<?> type) {

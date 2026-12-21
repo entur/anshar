@@ -45,6 +45,20 @@ class ChunkedBodyTest {
     }
 
     @Test
+    void writeToWritesTheBodyAsWritten() throws Exception {
+        for (int length : new int[]{0, 17, ChunkedBody.CHUNK_SIZE, 3 * ChunkedBody.CHUNK_SIZE + 17}) {
+            byte[] content = bytes(length);
+            ChunkedBody body = new ChunkedBody();
+            body.write(content);
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            body.writeTo(out);
+
+            assertArrayEquals(content, out.toByteArray(), "length " + length);
+        }
+    }
+
+    @Test
     void noChunkIsLargerThanTheChunkSize() throws Exception {
         ChunkedBody body = new ChunkedBody();
         body.write(bytes(10 * ChunkedBody.CHUNK_SIZE + 1));

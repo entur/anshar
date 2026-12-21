@@ -21,7 +21,7 @@ class PushBodySerializationTest {
 
     @Test
     void bodyIsWhatTheSerializerWrote() {
-        ChunkedBody body = CamelRouteManager.serializeWithRetry(out -> out.write("<Siri/>".getBytes(StandardCharsets.UTF_8)));
+        ChunkedBody body = ChunkedBody.serializeWithRetry(out -> out.write("<Siri/>".getBytes(StandardCharsets.UTF_8)));
 
         assertEquals("<Siri/>", text(body));
     }
@@ -30,7 +30,7 @@ class PushBodySerializationTest {
     void retryStartsFromAnEmptyBody() {
         AtomicInteger attempts = new AtomicInteger();
 
-        ChunkedBody body = CamelRouteManager.serializeWithRetry(out -> {
+        ChunkedBody body = ChunkedBody.serializeWithRetry(out -> {
             if (attempts.incrementAndGet() == 1) {
                 out.write("<Siri><ServiceDel".getBytes(StandardCharsets.UTF_8));
                 throw new IOException("failed part way");
@@ -47,7 +47,7 @@ class PushBodySerializationTest {
     void errorsAreNotRetried() {
         AtomicInteger attempts = new AtomicInteger();
 
-        assertThrows(OutOfMemoryError.class, () -> CamelRouteManager.serializeWithRetry(out -> {
+        assertThrows(OutOfMemoryError.class, () -> ChunkedBody.serializeWithRetry(out -> {
             attempts.incrementAndGet();
             throw new OutOfMemoryError("simulated");
         }));
@@ -56,7 +56,7 @@ class PushBodySerializationTest {
 
     @Test
     void twoFailuresAreThrown() {
-        assertThrows(RuntimeException.class, () -> CamelRouteManager.serializeWithRetry(out -> {
+        assertThrows(RuntimeException.class, () -> ChunkedBody.serializeWithRetry(out -> {
             throw new IOException("always fails");
         }));
     }
