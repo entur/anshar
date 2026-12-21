@@ -70,7 +70,6 @@ public class SingletonRoutePolicyFactory implements RoutePolicyFactory {
         hazelcastRoutePolicy.setLockMapName("ansharRouteLockMap");
         hazelcastRoutePolicy.setLockKey(key);
         hazelcastRoutePolicy.setLockValue(lockValue);
-        hazelcastRoutePolicy.setShouldStopConsumer(false);
 
         log.info("RoutePolicy: Created HazelcastPolicy for key {}", key);
         return hazelcastRoutePolicy;
