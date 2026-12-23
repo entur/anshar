@@ -537,7 +537,7 @@ public class RestRouteBuilder extends RouteBuilder {
      * Writes data that could not be converted to file for debugging - only the most recent failure is kept
      */
     private void writeFailedAvroConversionToFile(Siri response, NullPointerException npe) throws IOException, JAXBException {
-        File file = new File("ET-avro-conversion-failure.xml");
+        File file = new File(System.getProperty("java.io.tmpdir"), "ET-avro-conversion-failure.xml");
         log.error("Caught NullPointerException, data written to " + file.getAbsolutePath(), npe);
         synchronized (AVRO_FAILURE_FILE_LOCK) {
             try (FileOutputStream fileOut = new FileOutputStream(file)) {
@@ -579,7 +579,7 @@ public class RestRouteBuilder extends RouteBuilder {
             } catch (NullPointerException e2) {
                 // Write to file
 
-                File file = new File("ET-" + System.currentTimeMillis() + ".xml");
+                File file = new File(System.getProperty("java.io.tmpdir"), "ET-" + System.currentTimeMillis() + ".xml");
                 try (FileOutputStream fos = new FileOutputStream(file)) {
                     SiriXml.toXml(response, null, fos);
                     logger.warn("Caught NullPointerException, data written to " + file.getAbsolutePath());
