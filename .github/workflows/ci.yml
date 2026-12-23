@@ -8,6 +8,9 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -15,12 +18,14 @@ jobs:
       TZ: Europe/Oslo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+      # Same JDK as the distroless runtime image (Temurin). check-latest skips the runner's
+      # cached JDK, which can lag behind.
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 25
           distribution: temurin
+          check-latest: true
           cache: maven
 
       - name: Run tests
@@ -28,32 +33,63 @@ jobs:
           sudo timedatectl set-timezone "Europe/Oslo"
           mvn --batch-mode test
 
+      - name: Package
+        run: mvn --batch-mode package -Dmaven.test.skip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: target/anshar-*-SNAPSHOT.jar
+
+  docker-smoke:
+    needs: [ tests ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: artifact
+          path: target
+      - run: docker build -t anshar:smoke .
+      # Nothing else in CI runs the image. Reaching Spring's startup line proves the JRE loaded the
+      # application bytecode. It can then fail on config that only exists in the cluster.
+      - run: |
+          timeout 60 docker run --rm anshar:smoke 2>&1 | tee smoke.log || true
+          grep -q "using Java" smoke.log
+
   image:
     # only build and push the image when it's a commit to master in Entur's repository
     if: github.repository_owner == 'entur' && github.event_name == 'push'
     runs-on: ubuntu-latest
-    needs: [ tests ]
+    needs: [ tests, docker-smoke ]
+    permissions:
+      contents: write
     env:
       CONTAINER_REPO: docker.io/entur/anshar
-      CONTAINER_REGISTRY_USER: ${{ secrets.DOCKERHUB_LOGIN }}
-      CONTAINER_REGISTRY_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up JDK 25
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          java-version: 25
-          distribution: temurin
-          cache: maven
+          name: artifact
+          path: target
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: set variables
         run: |
-          echo "GHA_DOCKER_PUSH_IMAGE_TAG=`date +%Y-%m-%dT%H-%M`" >> $GITHUB_ENV
+          echo "GHA_DOCKER_PUSH_IMAGE_TAG=$(date +%Y-%m-%dT%H-%M)" >> "$GITHUB_ENV"
 
-      - name: Build container image with Jib, push to Github Container Repo
+      # Fixed timestamps keep unchanged layers identical between builds, so the dependency layer
+      # is not uploaded again on every push.
+      - name: Build container image, push to container repo
+        env:
+          CONTAINER_REGISTRY_USER: ${{ secrets.DOCKERHUB_LOGIN }}
+          CONTAINER_REGISTRY_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
+          SOURCE_DATE_EPOCH: 0
         run: |
-          image_date=`date +%Y-%m-%dT%H-%M`
-          mvn --batch-mode compile com.google.cloud.tools:jib-maven-plugin:build -Djib.to.tags=latest,${{ env.GHA_DOCKER_PUSH_IMAGE_TAG }}
+          echo "$CONTAINER_REGISTRY_PASSWORD" | docker login docker.io --username "$CONTAINER_REGISTRY_USER" --password-stdin
+          docker buildx build \
+            -t "$CONTAINER_REPO:$GHA_DOCKER_PUSH_IMAGE_TAG" -t "$CONTAINER_REPO:latest" \
+            --output type=image,rewrite-timestamp=true,push=true .
+
 
       - name: Tag default branch with the container image tag ${{ env.GHA_DOCKER_PUSH_IMAGE_TAG }}
         id: tag-version

@@ -26,11 +26,11 @@ To run the image:
 # With default configuration
 docker run -p 8012:8012 docker.io/entur/anshar:latest
 # With custom properties. In this example, application.properties' anshar.subscriptions.config.path should be "/subscriptions.yml"
-docker run -p 8012:8012 --mount type=bind,source=/path/to/application.properties,target=/application.properties --mount type=bind,source=/path/to/subscriptions.yml,target=/subscriptions.yml docker.io/entur/anshar:latest
+docker run -p 8012:8012 --mount type=bind,source=/path/to/application.properties,target=/deployments/config/application.properties --mount type=bind,source=/path/to/subscriptions.yml,target=/subscriptions.yml docker.io/entur/anshar:latest
 
 # a more extensive example using podman
 podman run -p 8012:8012 --rm \
-  -v `pwd`/src/main/resources/application.properties:/application.properties:z \
+  -v `pwd`/src/main/resources/application.properties:/deployments/config/application.properties:z \
   -v `pwd`/src/main/resources/subscriptions-example.yml:/subscriptions.yml:z \
   -v `pwd`/src/main/resources/dummy_credentials.json:/credentials.json:z \
   -v `pwd`/src/main/resources/logback.xml:/logback.xml:z \
